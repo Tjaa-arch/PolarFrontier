@@ -105,59 +105,108 @@ function makeGoldTeamSprite(img0,img1){
   return cv;
 }
 function makeLabSprite(race,team){
+  // Пиксельный спрайт 64x60 в стиле остальных зданий, масштабированный x3 без сглаживания (192x180).
+  const lo=document.createElement('canvas');
+  lo.width=64;lo.height=60;
+  const p=lo.getContext('2d');
+  const tc=['#3da8ff','#f2574f','#c96eff','#f5bd3d'][team]||'#3da8ff';
+  const tcHi=['#8cd4ff','#ff9b95','#ebbdff','#ffe48f'][team]||'#8cd4ff';
+  const tcLo=['#1a5c99','#8f2420','#6b2a96','#9c6d12'][team]||'#1a5c99';
+  const out='#09111c';
+  const px=(x,y,w,h,col)=>{p.fillStyle=col;p.fillRect(x|0,y|0,w|0,h|0);};
+
+  if(race===0){
+    // Союз — Лаборатория: бронированный пиксельный бункер с синим куполом и антенной
+    px(10,44,44,10,'#060d17');
+    px(11,34,42,16,out);
+    px(12,35,40,14,'#2b3e52');
+    px(14,36,36,4,'#47627c');
+    px(12,45,40,3,'#1a2838');
+    // Командные полосы по бокам
+    px(13,40,8,5,tc);px(13,40,8,1,tcHi);px(13,44,8,1,tcLo);
+    px(43,40,8,5,tc);px(43,40,8,1,tcHi);px(43,44,8,1,tcLo);
+    // Центральный корпус
+    px(17,22,30,17,out);
+    px(18,23,28,15,'#395069');
+    px(19,24,26,3,'#607e9c');
+    px(22,33,20,5,'#192838');
+    px(24,34,16,3,tc);px(24,34,16,1,tcHi);
+    // Пиксельный энергетический купол
+    px(21,14,22,12,out);
+    px(23,13,18,12,out);
+    px(22,15,20,9,'#187a9e');
+    px(24,14,16,9,'#39d8ff');
+    px(26,15,12,4,'#9ef6ff');
+    px(27,16,4,2,'#ffffff');
+    // Решётка-сканлайны на куполе
+    px(22,19,20,1,'#0f4d6b');px(22,22,20,1,'#0f4d6b');
+    // Заклёпки и боковые вентиляторы
+    px(15,37,2,2,'#8fb5d4');px(47,37,2,2,'#8fb5d4');
+    // Антенна-тарелка справа
+    px(42,7,3,16,out);px(43,8,1,14,'#a9c8e0');
+    px(39,5,9,4,out);px(40,6,7,2,'#62efff');px(42,6,3,1,'#ffffff');
+  }else if(race===1){
+    // Люмены — Святилище: ступенчатый золотисто-синий алтарь и парящий кристалл
+    px(12,45,40,9,'#060d17');
+    px(13,38,38,12,out);
+    px(14,39,36,10,'#213652');
+    px(16,39,32,2,'#d4ae55');
+    px(17,33,30,8,out);
+    px(18,34,28,6,'#2d4a6e');
+    px(19,34,26,2,'#f2d27a');
+    // Боковые энергопилоны с командным цветом
+    for(const sx of [14,44]){
+      px(sx,26,6,14,out);px(sx+1,27,4,12,'#36577d');
+      px(sx+2,28,2,8,tc);px(sx+2,28,2,2,tcHi);
+      px(sx+1,25,4,2,'#f2d27a');
+    }
+    // Энергокольцо основания
+    px(22,36,20,3,tc);px(24,37,16,1,'#b8fff5');
+    // Парящий пиксельный кристалл в центре
+    px(29,6,6,3,out);px(27,9,10,4,out);px(25,13,14,10,out);px(27,23,10,4,out);px(29,27,6,4,out);
+    px(30,7,4,2,'#ffffff');
+    px(28,9,8,4,'#9efff3');
+    px(26,13,12,9,'#3cead9');
+    px(28,22,8,4,tc);
+    px(30,26,4,3,tcLo);
+    // Грани кристалла
+    px(27,13,3,8,'#d4fffb');px(34,14,3,7,'#1d9e9b');px(29,11,2,4,'#ffffff');
+    // Парящие пиксельные руны
+    px(20,17,2,2,'#9efff3');px(42,17,2,2,'#9efff3');
+  }else{
+    // Хитары — Эволютариум: хитиновый органический улей со светящимися био-капсулами
+    px(10,44,44,10,'#060d17');
+    px(11,32,42,18,out);
+    px(13,26,38,22,out);
+    px(17,20,30,24,out);
+    // Слои хитинового панциря
+    px(12,34,40,14,'#2b3822');
+    px(14,28,36,16,'#3d4f2d');
+    px(18,22,28,16,'#4f6638');
+    // Ребристые сегменты и тёмные швы
+    px(14,38,36,2,'#1e2918');px(16,32,32,2,'#26331e');
+    // Командные био-прожилки
+    px(14,42,10,3,tc);px(15,42,6,1,tcHi);
+    px(40,42,10,3,tc);px(43,42,6,1,tcHi);
+    px(26,40,12,4,tc);px(28,40,8,1,tcHi);
+    // Три светящиеся споры / био-капсулы
+    const sacs=[[18,24,9,8],[37,24,9,8],[25,13,14,12]];
+    for(const [sx,sy,sw,sh] of sacs){
+      px(sx-1,sy-1,sw+2,sh+2,out);
+      px(sx,sy,sw,sh,'#78c934');
+      px(sx+1,sy+1,sw-2,sh-3,'#bdfc58');
+      px(sx+2,sy+2,3,2,'#f2ffba');
+    }
+    // Хитиновые шипы по краям
+    px(9,39,3,4,out);px(10,40,2,2,'#6b824d');
+    px(52,39,3,4,out);px(52,40,2,2,'#6b824d');
+  }
+
   const cv=document.createElement('canvas');
   cv.width=192;cv.height=180;
   const g=cv.getContext('2d');
-  const tc=['#4ab8ff','#ff655b','#d978ff','#ffcb57'][team]||'#4ab8ff';
-  const accent=['#62f0ff','#6fffe9','#b8ff57'][race]||'#62f0ff';
-  const cx=96,cy=108;
-  g.fillStyle='#081523';
-  g.beginPath();g.ellipse(cx,cy+8,66,38,0,0,TAU);g.fill();
-  g.fillStyle=race===2?'#233022':race===1?'#1d3147':'#26384b';
-  g.strokeStyle=tc;g.lineWidth=4;
-  g.beginPath();
-  for(let i=0;i<8;i++){
-    const a=i*TAU/8+Math.PI/8;
-    const px=cx+Math.cos(a)*62,py=cy+Math.sin(a)*35;
-    if(i===0)g.moveTo(px,py);else g.lineTo(px,py);
-  }
-  g.closePath();g.fill();g.stroke();
-  if(race===0){
-    const gr=g.createLinearGradient(cx-44,cy-46,cx+44,cy+18);
-    gr.addColorStop(0,'#4f6c88');gr.addColorStop(1,'#1c2e42');
-    g.fillStyle=gr;g.strokeStyle='#88b2d0';g.lineWidth=3;
-    g.beginPath();g.roundRect(cx-44,cy-36,88,52,14);g.fill();g.stroke();
-    g.fillStyle=tc;g.fillRect(cx-36,cy-2,72,10);
-    g.fillStyle='#102a42';g.strokeStyle=accent;g.lineWidth=4;
-    g.beginPath();g.arc(cx,cy-26,24,Math.PI,0);g.closePath();g.fill();g.stroke();
-    const glowG=g.createRadialGradient(cx,cy-26,2,cx,cy-26,26);
-    glowG.addColorStop(0,accent);glowG.addColorStop(1,'rgba(98,240,255,0)');
-    g.fillStyle=glowG;g.beginPath();g.arc(cx,cy-26,26,0,TAU);g.fill();
-    g.strokeStyle='#d6ecff';g.lineWidth=3.5;
-    g.beginPath();g.moveTo(cx+26,cy-34);g.lineTo(cx+26,cy-68);g.stroke();
-    g.fillStyle=accent;g.beginPath();g.arc(cx+26,cy-70,5.5,0,TAU);g.fill();
-  }else if(race===1){
-    g.strokeStyle=tc;g.lineWidth=4;
-    g.beginPath();g.ellipse(cx,cy-6,42,22,0,0,TAU);g.stroke();
-    g.strokeStyle=accent;g.lineWidth=3;
-    g.beginPath();g.ellipse(cx,cy-24,30,14,0,0,TAU);g.stroke();
-    const cg=g.createLinearGradient(cx,cy-82,cx,cy+4);
-    cg.addColorStop(0,'#ffffff');cg.addColorStop(.4,accent);cg.addColorStop(1,tc);
-    g.fillStyle=cg;
-    g.beginPath();
-    g.moveTo(cx,cy-84);g.lineTo(cx+22,cy-32);g.lineTo(cx,cy+4);g.lineTo(cx-22,cy-32);
-    g.closePath();g.fill();
-    g.strokeStyle='#ffffff';g.lineWidth=2;g.stroke();
-  }else{
-    const bg=g.createRadialGradient(cx-8,cy-30,8,cx,cy-10,54);
-    bg.addColorStop(0,'#698842');bg.addColorStop(.6,'#3a4d2c');bg.addColorStop(1,'#1e2918');
-    g.fillStyle=bg;g.strokeStyle=tc;g.lineWidth=4;
-    g.beginPath();g.ellipse(cx,cy-10,48,34,0,0,TAU);g.fill();g.stroke();
-    for(const [dx,dy,rr] of [[-22,-22,12],[22,-20,12],[0,-38,16]]){
-      g.fillStyle=accent;g.beginPath();g.arc(cx+dx,cy+dy,rr,0,TAU);g.fill();
-      g.fillStyle='#ffffff99';g.beginPath();g.arc(cx+dx-3,cy+dy-3,rr*.35,0,TAU);g.fill();
-    }
-  }
+  g.imageSmoothingEnabled=false;
+  g.drawImage(lo,0,0,192,180);
   return cv;
 }
 async function loadArt(){

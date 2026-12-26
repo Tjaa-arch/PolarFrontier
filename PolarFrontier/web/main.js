@@ -27,7 +27,8 @@ function focusArmy(list){
   centerOn(center);
 }
 function selectAll(){
-  const army=game.all.filter(e=>e.team===me&&isArmy(e));
+  const skipSpies=game.tactics(me).skipSpies;
+  const army=game.all.filter(e=>e.team===me&&isArmy(e)&&(!skipSpies||e.kind!=='spy'));
   if(!army.length){toast('Закажите боевые машины на заводе',GOLD);return;}
   select(army);focusArmy(army);
 }
@@ -308,7 +309,9 @@ function fieldTap(p){
   if(b&&b.team!==me&&isArmy(e)){send(group,'focus',b,b.id);return;}
   if(!isBuilding(e)){
     const base=enemyBases().find(b=>dist(at,b)<64);
+    const nearEnemy=isArmy(e)&&game.all.find(q=>q.team!==me&&q.hp>0&&game.visible(q)&&dist(at,q)<=110);
     if(isArmy(e)&&base)send(group,'advance',base);
+    else if(nearEnemy)send(group,'advance',at);
     else send(group,'move',at);
     return;
   }
@@ -351,7 +354,10 @@ function down(ev){
   if(button){
     pressed=button.id;
     if(pressed==='map')mapPan(p);
-  }else if(mode==='place'||mode==='creativePlace')cursor=worldPos(p);
+  }else{
+    if(tacticsOpen)tacticsOpen=false;
+    if(mode==='place'||mode==='creativePlace')cursor=worldPos(p);
+  }
 }
 function move(ev){
   const p=loc(ev);

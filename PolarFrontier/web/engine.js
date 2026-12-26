@@ -32,6 +32,8 @@ const NOVA_DELAY=3, NOVA_RELOAD=60, NOVA_RADIUS=130, NOVA_DAMAGE=900, NOVA_BLAST
 const RADAR_RADIUS=300, RADAR_DRAIN=5, CANNON_RANGE=240, CANNON_DELAY=3, CANNON_DAMAGE=600;
 const CONVERT_TIME=4, DISMANTLE_TIME=15, DISMANTLE_TICK=.5, DISMANTLE_RANGE=95, DISMANTLE_DMG=24;
 const DEFAULT_ORE=[4000,2000], DEFAULT_START=[380,95], CAPTURE_KINDS=['drone','scout','tank'];
+const THREAT={cruiser:100,tank:72,healer:62,wing:56,tower:52,nova:45,spy:36,scout:20,escort:14,drone:10,factory:8,hq:6,lab:5,relay:4};
+const makeTactics=()=>({fire:'auto',prio:'strong',skipSpies:true});
 const LAB_TECHS=[
   [
     {key:'convert',   name:'Переделка',  cost:[100,35], time:16, desc:'Дрон переделывает цель 4 с (дроны и база)'},
@@ -473,6 +475,9 @@ class Match {
     if(!Array.isArray(this.s.plunderFrac)||this.s.plunderFrac.length!==this.s.races.length){
       this.s.plunderFrac=this.s.races.map(()=>[0,0]);
     }
+    if(!Array.isArray(this.s.tactics)||this.s.tactics.length!==this.s.races.length){
+      this.s.tactics=this.s.races.map(()=>makeTactics());
+    }
     if(data)for(const b of this.s.bodies){
       const oldShield=b.shield;
       this.prepare(b);
@@ -605,6 +610,24 @@ class Match {
   oreRemaining(i){
     if(!Number.isInteger(i)||i<0||!this.s.oreLeft||i>=this.s.oreLeft.length)return 0;
     return Math.max(0,this.s.oreLeft[i]||0);
+  }
+  tactics(team=me){
+    if(!Array.isArray(this.s.tactics))this.s.tactics=[];
+    return this.s.tactics[team]||(this.s.tactics[team]=makeTactics());
+  }
+  setTactics(team,patch){
+    if(!patch||typeof patch!=='object')return '';
+    const t=this.tactics(team);
+    if(['auto','focus','duel'].includes(patch.fire))t.fire=patch.fire;
+    if(['strong','near'].includes(patch.prio))t.prio=patch.prio;
+    if(typeof patch.skipSpies==='boolean')t.skipSpies=patch.skipSpies;
+    return '';
+  }
+  isEngaged(e){
+    if(!e||isBuilding(e)||e.hp<=0||!e.target)return false;
+    const q=this.get(e.target);
+    if(!q||q.hp<=0||q.team===e.team||this.hidden(q,e.team))return false;
+    return dist(e,q)<=stats(e.kind,e.race).range+units[q.kind].r+18;
   }
   hasSkill(team,key,race=this.s.races[team]){
     return Boolean(this.s.tech[team]?.['sk_'+key]);
@@ -1507,6 +1530,9 @@ class Match {
     group.sort((a,b)=>a.y-b.y||a.x-b.x);
     for(let i=0;i<n;i++){
       const e=group[i];
+      // Если армия частично уже в бою, при приказе атаковать не срываем уже стреляющих юнитов.
+      // При отступлении (order === 'move') или 'hold' подчиняются все без исключения.
+      if(n>1&&(order==='advance'||order==='focus')&&this.isEngaged(e))continue;
       let spot=dest;
       if(dest&&!target&&n>1){
         const ox=(i%cols-(Math.min(cols,n-Math.floor(i/cols)*cols)-1)/2)*33;
@@ -1967,6 +1993,22 @@ class Match {
     }else if(!this.s.players&&!enemy.team&&isBuilding(enemy)&&this.s.time>this.s.alert){
       this.notify('База под огнём!','alarm');this.s.alert=this.s.time+9;this.alarm=2;
     }
+    // Если союзного юнита атакуют в пределах видимости других своих бойцов поблизости — они приходят на помощь.
+    if(!isBuilding(enemy)&&!enemy.illusion&&e.team!==enemy.team&&enemy.hp>0){
+      const canSeeAttacker=!this.hidden(e,enemy.team);
+      for(const ally of this.all){
+        if(ally===enemy||ally.team!==enemy.team||ally.hp<=0||!isArmy(ally)||ally.illusion||ally.parent)continue;
+        if(ally.cloaked||ally.buried||ally.fearUntil>this.s.time||ally.charge)continue;
+        if(ally.order==='move'||ally.order==='hold'||ally.target)continue;
+        const vis=stats(ally.kind,ally.race).vision+35;
+        if(dist(ally,enemy)<=vis){
+          ally.order='advance';
+          ally.goal=point(e.x,e.y);
+          if(canSeeAttacker)ally.target=e.id;
+          ally.repath=0;
+        }
+      }
+    }
     if(enemy.hp<=0)this.destroy(e,enemy);
   }
   fight(e,dt){
@@ -1996,14 +2038,33 @@ class Match {
     const fixed=isBuilding(e)||e.order==='hold';
     const reach=fixed?a.range:a.range+44;
     if(!target||this.hidden(target,e.team)||target.hp<=0||e.order!=='focus'&&dist(e,target)-units[target.kind].r>reach+(fixed?0:8)){
+      const tac=this.tactics(e.team);
+      const strongUnit=['cruiser','tank','healer','wing','tower'].includes(e.kind);
+      const claims=tac.fire!=='auto'?new Map():null;
+      if(claims){
+        for(const u of this.all)if(u!==e&&u.team===e.team&&u.hp>0&&u.target&&dist(u,e)<=reach+180){
+          claims.set(u.target,(claims.get(u.target)||0)+1);
+        }
+      }
       target=null;
       let best=Infinity;
       for(const other of this.all){
         if(other.team===e.team||other.hp<=0||other.infection?.team===e.team)continue;
         if(Math.abs(other.x-e.x)>reach+52||Math.abs(other.y-e.y)>reach+52)continue;
         const d=dist(e,other)-units[other.kind].r;
-        const score=d+(units[other.kind].damage?0:18);
-        if(d<=reach&&score<best&&!this.hidden(other,e.team)){best=score;target=other;}
+        if(d>reach||this.hidden(other,e.team))continue;
+        let score=d+(units[other.kind].damage?0:18);
+        if(tac.prio==='strong'&&strongUnit){
+          score-=(THREAT[other.kind]||0)*1.9;
+        }
+        if(tac.fire==='duel'){
+          score+=(claims.get(other.id)||0)*165;
+        }else if(tac.fire==='focus'){
+          const cCount=claims.get(other.id)||0;
+          score-=Math.min(4,cCount)*85;
+          score+=(other.hp/Math.max(1,this.maxHP(other)))*28;
+        }
+        if(score<best){best=score;target=other;}
       }
       if((target?target.id:0)!==e.target){e.target=target?target.id:0;e.repath=0;}
     }

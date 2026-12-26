@@ -22,6 +22,9 @@ function assault(){send(view(),'advance',objective());}
 // No client-supplied team, price, damage, production time or resource totals are accepted.
 function applyOrder(t,o){
   const err='Приказ недоступен';
+  if(o?.cmd==='tactics'&&o.tactics&&typeof o.tactics==='object'){
+    return game.setTactics(t,o.tactics);
+  }
   if(game.s.paused)return 'Игра на паузе';
   if(!o||game.s.result||!game.hq(t)||!Array.isArray(o.ids)||o.ids.length<1||o.ids.length>128)return err;
   const group=Array.from(new Set(o.ids)).map(id=>game.get(id)).filter(b=>b&&b.team===t&&!(b.fearUntil>game.s.time));

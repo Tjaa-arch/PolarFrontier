@@ -1,7 +1,7 @@
 'use strict';
 let setup={};
 let hits=[],pressed='',plan='',mapBox, helpPage=0, panelTx=null, quickSpec=null, lastSpecTap=null;
-let creativeTab=0, creativeUnitIdx=0, creativePad=null;
+let creativeTab=0, creativeUnitIdx=0, creativePad=null, tacticsOpen=false;
 const CREATIVE_UNITS=['all','scout','tank','wing','spy','healer','cruiser','escort','drone','tower','nova','hq'];
 const safeW=()=>sw-safe.l-safe.r;
 const safeH=()=>sh-safe.t-safe.b;
@@ -249,6 +249,14 @@ function topBar(){
   const goal=spectating()?'Режим наблюдения':bases.length>1?'Цель · '+TEAM[chosen]+'  '+(bases.indexOf(objective())+1)+'/'+bases.length+'  ›':'Уничтожьте штаб врага';
   label(goal,40+sl,67,15.4,lan.playing&&!spectating()?PAINT[chosen]:'#fff1d6');
   zone('objective',0,52,238+sl,33,cycleObjective);
+  if(!spectating()&&!modal){
+    const tac=game.tactics(me);
+    const fTag=tac.fire==='focus'?'10→1':tac.fire==='duel'?'1×1':'Авто';
+    const pTag=tac.prio==='strong'?'Сил.':'Ближ.';
+    const tx=250+sl,tw=148;
+    btn('tacticsBtn',tx,54,tw,29,()=>{tacticsOpen=!tacticsOpen;lastView='';},tacticsOpen?CYAN:'',true);
+    label('Тактика: '+fTag+' · '+pTag,tx+tw/2,68.5,12.5,tacticsOpen?CYAN:WHITE,'center','Russo',tw-10);
+  }
   const showBoth=isCr&&bridge&&safeW()>=900;
   const showLan=bridge&&(!isCr||showBoth);
   const supply=game.supply(me), stock=game.s.stock[me];
@@ -649,7 +657,7 @@ function bottomBar(){
   }
   const sx=rt-qw-2;
   for(let i=0;i<2;i++){
-    const by=y+8+i*45, army=game.side(me).filter(isArmy);
+    const by=y+8+i*45, skipS=game.tactics(me).skipSpies, army=game.side(me).filter(u=>isArmy(u)&&(!skipS||u.kind!=='spy'));
     btn(i?'army':'home',sx,by,qw-7,39,i?selectAll:home,i?CYAN:'',true);
     glyph(i?'army':'base',sx+21,by+19,i?CYAN:WHITE,.81);
     label(i?'Армия '+army.length:'Штаб'+(game.bases(me).length>1?' × '+game.bases(me).length:''),sx+40,by+20,15.5,WHITE,'left','Exo',qw-50);
@@ -983,12 +991,47 @@ function specialistBar(){
     if(part>0)fill(x+5,y+ch-5,(cw-10)*part,2.5,readyCount?col:'#4e7898');
   });
 }
+function tacticsPopup(){
+  if(!tacticsOpen||modal||spectating())return;
+  const tac=game.tactics(me);
+  const x=250+safe.l,y=87,w=284,h=156;
+  const apply=patch=>{
+    const err=issue('tactics',[],{tactics:patch});
+    if(err)warn(err);
+    else{save();lastView='';}
+  };
+  zone('tacticsPanel',x,y,w,h,null);
+  plate(x-2,y-2,w+4,h+4,'#030a14','#324c64',10,2);
+  plate(x,y,w,h,'#0a1a2df5','#5889a8',8,1.3);
+
+  label('Огонь отряда:',x+12,y+18,13,DIM,'left','Exo');
+  const fireOpts=[['focus','10→1'],['duel','1 на 1'],['auto','Авто']];
+  fireOpts.forEach(([k,txt],i)=>{
+    const bx=x+10+i*89,on=tac.fire===k;
+    btn('tacF-'+k,bx,y+29,84,30,()=>apply({fire:k}),on?CYAN:'',true);
+    label(txt,bx+42,y+44,13.5,on?CYAN:WHITE,'center','Russo',78);
+  });
+
+  label('Приоритет целей:',x+12,y+72,13,DIM,'left','Exo');
+  const prioOpts=[['strong','Сначала сильные'],['near','Ближние']];
+  prioOpts.forEach(([k,txt],i)=>{
+    const bx=x+10+i*134,on=tac.prio===k;
+    btn('tacP-'+k,bx,y+83,129,28,()=>apply({prio:k}),on?GOLD:'',true);
+    label(txt,bx+64.5,y+97,13,on?GOLD:WHITE,'center','Russo',120);
+  });
+
+  const sOn=tac.skipSpies;
+  btn('tacSpy',x+10,y+119,w-20,28,()=>apply({skipSpies:!sOn}),sOn?LIME:'',true);
+  label('Шпионы при «Армия / 2»:',x+20,y+133,12.5,DIM,'left','Exo',156);
+  label(sOn?'Отдельно':'С армией',x+w-20,y+133,13,sOn?LIME:GOLD,'right','Russo',96);
+}
 function draw(){
   c.setTransform(pixelScale,0,0,pixelScale,0,0);
   c.imageSmoothingEnabled=true;
   hits=[];
   paintWorld();topBar();bottomBar();
   if(!['build','hangar','tech','lab'].includes(mode)&&!modal)specialistBar();
+  tacticsPopup();
   if(mode==='build'&&!modal)withPanelScale(676,390,buildMenu);
   if(mode==='hangar'&&!modal)withPanelScale(718,406,hangarMenu);
   if(mode==='tech'&&!modal)withPanelScale(718,482,techMenu);
