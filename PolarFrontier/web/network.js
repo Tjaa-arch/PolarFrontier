@@ -37,16 +37,18 @@ function applyOrder(t,o){
   if(o.cmd==='cannon')return game.orderCannon(e,game.get(o.enemy),pointOrNull);
   if(o.cmd==='fear')return game.fear(e);
   if(o.cmd==='skill'&&typeof o.skill==='string')return game.orderSkill(e,o.skill,game.get(o.enemy),pointOrNull);
+  if(o.cmd==='dismantle')return game.orderDismantle(e,game.get(o.enemy),pointOrNull);
   if(o.cmd==='support')return game.orderSupport(e,game.get(o.enemy),pointOrNull);
   if(o.cmd==='repairTarget')return game.orderRepair(e,game.get(o.enemy),pointOrNull);
   if(o.cmd==='research'&&typeof o.key==='string')return game.research(e,o.key);
+  if(o.cmd==='labResearch'&&typeof o.key==='string')return game.labResearch(e,o.key);
   if(o.cmd==='produce')return game.produce(e,o.kind);
   if(o.cmd==='cancel'){game.cancel(e);return '';}
   if(o.cmd==='rally'&&placed)return game.setRally(e,p,o.node);
   if(o.cmd==='cloak'&&typeof o.on==='boolean')return game.cloak(group,o.on);
   if(o.cmd==='pulse')return game.pulse(e);
   if(o.cmd==='launch')return game.launch(e,game.get(o.enemy));
-  if(o.cmd==='build'&&placed&&(isBuilding(e)||e.kind==='drone')&&['tower','factory','relay','hq','nova'].includes(o.kind)){
+  if(o.cmd==='build'&&placed&&(isBuilding(e)||e.kind==='drone')&&['tower','factory','relay','hq','lab','nova'].includes(o.kind)){
     return game.orderBuild(t,e,o.kind,point(p.x,p.y));
   }
   if(o.cmd==='mine'&&e.kind==='drone'&&Number.isInteger(o.node)&&ore[o.node]){
@@ -55,7 +57,7 @@ function applyOrder(t,o){
   if(o.cmd==='idle'&&e.kind==='drone'){game.set(e,'idle');return '';}
   if(group.some(b=>isBuilding(b)||(!isArmy(b)&&o.cmd!=='move')))return err;
   if(o.cmd==='hold'){game.command(group,'hold');return '';}
-  if(!placed||!['advance','move','focus'].includes(o.cmd))return err;
+  if(!placed||!['advance','move','focus','patrol'].includes(o.cmd))return err;
   const other=game.get(o.enemy);
   if(o.cmd==='focus'&&(!other||other.team===t||!game.visible(other,t)))return 'Цель пропала из вида';
   game.command(group,o.cmd,p,o.cmd==='focus'?other.id:0);return '';
@@ -75,7 +77,7 @@ function issue(cmd,group,values={}){
 
 const lan={
   active:false,playing:false,role:'',ip:'',error:'',slots:[],seats:[],backup:null,target:-1,
-  choice:0,area:1,races:{},peer:0,lastSync:0,received:0,latest:0,sequence:0,
+  choice:0,area:1,ore:[4000,2000],races:{},peer:0,lastSync:0,received:0,latest:0,sequence:0,
   send(id,msg){bridge.send(id,JSON.stringify(msg));},
   screen(name){modal=name;lastView='';clearMode();banner=null;},
   makeSeats(hostRace=0){
@@ -93,6 +95,7 @@ const lan={
     if(!bridge)return;
     save();
     this.previous=modal;this.choice=game.s.races[me];this.area=game.s.area;
+    this.ore=(game.s.oreCaps||DEFAULT_ORE).slice();
     this.error='';this.screen('lan');
   },
   host(){
@@ -135,7 +138,7 @@ const lan={
     else this.screen('netMenu');
   },
   room(){
-    this.send(-1,{op:'room',seats:this.seats,area:this.area});
+    this.send(-1,{op:'room',seats:this.seats,area:this.area,ore:this.ore});
     lastView='';
   },
   ready(){
@@ -151,7 +154,7 @@ const lan={
     const botLevels={};
     list.forEach((s,ti)=>{if(s.type==='bot')botLevels[ti]=s.level;});
     bridge.lock();
-    this.begin(0,new Match(1,null,list.length,races,this.area,false,botLevels));
+    this.begin(0,new Match(1,null,list.length,races,this.area,false,botLevels,this.ore));
     this.broadcast();
   },
   begin(t,match){
@@ -297,7 +300,9 @@ const lan={
         const id=Number.isInteger(s?.id)?s.id:-1;
         return {type,id,race,level};
       });
-      this.area=validArea(m.area)?m.area:1;lastView='';
+      this.area=validArea(m.area)?m.area:1;
+      if(Array.isArray(m.ore)&&m.ore.length===2)this.ore=[clamp(Math.round(Number(m.ore[0])||4000),1000,50000),clamp(Math.round(Number(m.ore[1])||2000),1000,50000)];
+      lastView='';
     }else if(m.op==='state')this.snapshot(m);
     else if(m.op==='full')this.leave('В комнате нет мест или бой уже начался');
     else if(m.op==='note'&&this.playing)game.notify(m.text,m.sound,me);
@@ -454,10 +459,21 @@ function networkMenu(){
         }
       }
     }
-    if(host)button('lanArea','Карта   ·   '+mapTitle(lan.area)+'    ›',0,352,360,44,()=>{
-      lan.area=nextArea(lan.area);lan.room();
-    },CYAN);
-    else text('Карта: '+mapTitle(lan.area)+'    •    Ждём старта ведущим',352,16.5,DIM);
+    if(host){
+      button('lanArea','Карта · '+mapTitle(lan.area)+' ›',-168,352,250,44,()=>{
+        lan.area=nextArea(lan.area);lan.room();
+      },CYAN);
+      const stepOre=(idx,d)=>{lan.ore[idx]=clamp((lan.ore[idx]||DEFAULT_ORE[idx])+d,1000,50000);lan.room();};
+      btn('lanOreC-',x-34,t+330,34,44,()=>stepOre(0,-1000),'',true);label('−',x-17,t+352,20,CYAN,'center','Russo');
+      plate(x+2,t+330,92,44,'#071525','#395c78',6);
+      gem(0,x+18,t+352,.78);label(String(lan.ore[0]),x+31,t+352,14.5,CYAN,'left','Russo',58);
+      btn('lanOreC+',x+96,t+330,34,44,()=>stepOre(0,1000),'',true);label('+',x+113,t+352,20,CYAN,'center','Russo');
+
+      btn('lanOreA-',x+140,t+330,34,44,()=>stepOre(1,-1000),'',true);label('−',x+157,t+352,20,GOLD,'center','Russo');
+      plate(x+176,t+330,92,44,'#071525','#5c4a26',6);
+      gem(1,x+192,t+352,.78);label(String(lan.ore[1]),x+205,t+352,14.5,GOLD,'left','Russo',58);
+      btn('lanOreA+',x+270,t+330,34,44,()=>stepOre(1,1000),'',true);label('+',x+287,t+352,20,GOLD,'center','Russo');
+    }else text('Карта: '+mapTitle(lan.area)+'  •  Залежи: '+lan.ore[0]+' / '+lan.ore[1]+'  •  Ждём старта',352,15.5,DIM);
     if(lan.ready()){
       const word=count===1?'участник':count<5?'участника':'участников';
       button('netBack','Закрыть',-192,412,196,52,back);

@@ -12,6 +12,7 @@ const units={
   factory: {name:'Завод',       hp:920, r:38,vision:202, building:true, cost:[180,20], time:12},
   tower:   {name:'Турель',      hp:480, r:21,vision:205, building:true, cost:[110,15], time:8, damage:17, reload:.64, range:143},
   relay:   {name:'Реактор',     hp:390, r:23,vision:165, building:true, cost:[90,0], time:8, cap:8},
+  lab:     {name:'Лаборатория', hp:520, r:30,vision:190, building:true, cost:[160,50], time:18},
   nova:    {name:'Нова',        hp:1050,r:36,vision:180, building:true, cost:[650,160],time:55},
   spy:     {name:'Шпион',       hp:85,  r:10,vision:265, speed:73, cost:[105,35],time:9,supply:1,damage:11,reload:.82,range:83},
   drone:   {name:'Дрон',        hp:80,  r:9, vision:122, speed:53, cost:[50,0], time:4, supply:1},
@@ -23,12 +24,41 @@ const units={
   escort:  {name:'Перехватчик', hp:54, r:7,vision:120,speed:123,cost:[35,10],time:3,supply:0,damage:9,reload:.72,range:88,air:true}
 };
 const RACES=[
-  {name:'Союз',prefix:'',color:'#6cc6ff',ability:'Ремонт у штаба',detail:['Дроны ремонтируют','союзников и захватывают','врагов. «Титан» несёт','тяжёлую броню и щит.'],shields:{tank:64,wing:38,cruiser:310,healer:56},names:{healer:'Робозилла'}},
-  {name:'Люмены',prefix:'l_',color:'#7bffeb',ability:'Импульс реактора',detail:['Щиты, гипноз и иллюзии.','Друид создаёт поле','лечения. В авианосце','до 10 перехватчиков.'],shields:{tank:90,wing:58,scout:20,spy:30,drone:22,healer:45,cruiser:260,escort:12},names:{cruiser:'Авианосец',scout:'Луч',tank:'Призма',wing:'Нимб'}},
-  {name:'Хитары',prefix:'c_',color:'#c5fa69',ability:'Живой панцирь',detail:['Шпионы заражают врага.','Донор делится здоровьем.','Матка выводит рой','из 15 пчёл.'],shields:{},names:{cruiser:'Матка',healer:'Донор',escort:'Пчела',scout:'Ловчий',tank:'Бастион',wing:'Шершень'}}
+  {name:'Союз',prefix:'',color:'#6cc6ff',ability:'Ремонт у штаба',detail:['Дроны строят, чинят','и переделывают (4 с).','«Титан» и Робозилла','улучшаются в Лаборатории.'],shields:{tank:64,wing:38,cruiser:310,healer:56},names:{healer:'Робозилла',lab:'Лаборатория'}},
+  {name:'Люмены',prefix:'l_',color:'#7bffeb',ability:'Импульс реактора',detail:['Щиты, телепорт зданий,','гипноз и сифон материи.','Умения открываются','в Святилище Люменов.'],shields:{tank:90,wing:58,scout:20,spy:30,drone:22,healer:45,cruiser:260,escort:12},names:{cruiser:'Авианосец',scout:'Луч',tank:'Призма',wing:'Нимб',lab:'Святилище'}},
+  {name:'Хитары',prefix:'c_',color:'#c5fa69',ability:'Живой панцирь',detail:['Дроны врастают в здания.','Грабёж зданий и заражение','открываются в здании','«Эволютариум».'],shields:{},names:{cruiser:'Матка',healer:'Донор',escort:'Пчела',scout:'Ловчий',tank:'Бастион',wing:'Шершень',lab:'Эволютариум'}}
 ];
-const NOVA_DELAY=3, NOVA_RELOAD=60, NOVA_RADIUS=130, NOVA_DAMAGE=900, NOVA_BLAST=320, PULSE_RADIUS=210, FIELD_RADIUS=142;
+const NOVA_DELAY=3, NOVA_RELOAD=60, NOVA_RADIUS=130, NOVA_DAMAGE=900, NOVA_BLAST=320, NOVA_COST=[150,50], PULSE_RADIUS=210, FIELD_RADIUS=142;
 const RADAR_RADIUS=300, RADAR_DRAIN=5, CANNON_RANGE=240, CANNON_DELAY=3, CANNON_DAMAGE=600;
+const CONVERT_TIME=4, DISMANTLE_TIME=15, DISMANTLE_TICK=.5, DISMANTLE_RANGE=95, DISMANTLE_DMG=24;
+const DEFAULT_ORE=[4000,2000], CAPTURE_KINDS=['drone','scout','tank'];
+const LAB_TECHS=[
+  [
+    {key:'convert',   name:'Переделка',  cost:[100,35], time:16, desc:'Дрон переделывает цель 4 с (дроны и база)'},
+    {key:'jam',       name:'Помехи',     cost:[90,30],  time:14, desc:'Шпион отключает оружие врага на 8 с'},
+    {key:'dismantle', name:'Разборка',   cost:[120,45], time:18, desc:'Робозилла разбирает здания 15 с в ресурсы'},
+    {key:'fear',      name:'Рёв',        cost:[110,40], time:16, desc:'Робозилла обращает врагов в бегство на 6 с'},
+    {key:'cannon',    name:'Энергопушка',cost:[140,55], time:20, desc:'«Титан» наносит 600 урона энергопушкой'},
+    {key:'radar',     name:'Радар',      cost:[80,25],  time:12, desc:'Радар «Титана» видит скрытых врагов'}
+  ],
+  [
+    {key:'hypno',     name:'Гипноз',     cost:[110,40], time:16, desc:'Шпион захватывает на 25 с (дроны и база)'},
+    {key:'illusion',  name:'Иллюзия',    cost:[85,25],  time:14, desc:'Шпион создаёт копию объекта на 35 с'},
+    {key:'siphon',    name:'Сифон',      cost:[130,45], time:18, desc:'Утилизация врагов: 30–35% цены + щит за фраг'},
+    {key:'field',     name:'Поле',       cost:[100,35], time:15, desc:'Друид лечит и заряжает союзников 12 с'},
+    {key:'radar',     name:'Радар',      cost:[80,25],  time:12, desc:'Радар друида обнаруживает скрытых'},
+    {key:'pulse',     name:'Импульс',    cost:[95,30],  time:14, desc:'Реактор мгновенно восстанавливает щиты'}
+  ],
+  [
+    {key:'infect',    name:'Заражение',  cost:[110,40], time:16, desc:'Шпион обращает чужую расу за 6 с (дроны и база)'},
+    {key:'burrow',    name:'Засада',     cost:[80,20],  time:12, desc:'Шпион закапывается и быстро лечится'},
+    {key:'plunder',   name:'Грабёж',     cost:[125,45], time:18, desc:'Урон зданиям приносит ~50% их цены в ресурсы'},
+    {key:'blood',     name:'Переливание',cost:[90,25],  time:14, desc:'Донор передаёт до 95 ОЗ союзнику или зданию'},
+    {key:'sense',     name:'Чутьё',      cost:[95,30],  time:14, desc:'Матка обнаруживает скрытых в радиусе роя'}
+  ]
+];
+const labName=race=>RACES[validRace(race)?race:0].names.lab||'Лаборатория';
+const labTechInfo=(race,key)=>(LAB_TECHS[validRace(race)?race:0]||[]).find(t=>t.key===key)||null;
 const isTitan=e=>e?.kind==='cruiser'&&e.race===0&&!e.illusion;
 const FEAR_TIME=6, FEAR_RELOAD=90, SENSE_TIME=12, SENSE_RECOVERY=24;
 const variants=[{wing:{shieldBonus:.5},healer:{hp:385,r:17,speed:51,cost:[195,65],time:16,supply:3}},{
@@ -44,10 +74,10 @@ for(const overrides of variants)for(const k of Object.keys(overrides))overrides[
 function stats(kind,race){return variants[race]?.[kind]||units[kind];}
 const skills={
   jam:{name:'Помехи',kind:'spy',race:0,range:195,energy:25,cd:18,desc:'Отключить оружие врага на 8 с'},
-  infect:{name:'Заражение',kind:'spy',race:2,range:164,energy:40,cd:28,desc:'Чужая раса перейдёт к вам через 6 с'},
-  hypno:{name:'Гипноз',kind:'spy',race:1,range:174,energy:40,cd:25,desc:'Взять врага под контроль на 25 с'},
+  infect:{name:'Заражение',kind:'spy',race:2,range:164,energy:40,cd:28,desc:'Только дроны и база · переход через 6 с'},
+  hypno:{name:'Гипноз',kind:'spy',race:1,range:174,energy:40,cd:25,desc:'Только дроны и база · контроль на 25 с'},
   illusion:{name:'Иллюзия',kind:'spy',race:1,range:200,energy:25,cd:12,desc:'Копия видимого объекта на 35 с'},
-  convert:{name:'Взлом',kind:'drone',race:0,range:105,cost:[75,20],cd:32,desc:'Захватить врага за 75 кристаллов и 20 янтаря'},
+  convert:{name:'Переделка',kind:'drone',race:0,range:105,cost:[75,20],cd:32,desc:'4 с · только дроны и база (75/20)'},
   blood:{name:'Перелить',kind:'healer',race:2,range:145,cd:4,desc:'Восстановить до 95 ОЗ бойцу или зданию'}
 };
 const buffs={damage:'Урон ×2',health:'Здоровье ×2',regen:'Регенерация',burst:'Удар ×8'};
@@ -408,7 +438,7 @@ function baseAbilityCD(kind,race=0){
 }
 const STEP=1/25;
 class Match {
-  constructor(level=1, data, players=0, races=[],fieldArea=1,creative=false,botLevels=null){
+  constructor(level=1, data, players=0, races=[],fieldArea=1,creative=false,botLevels=null,oreCaps=DEFAULT_ORE){
     configureMap(data?data.players:players,data?data.area:fieldArea);
     this.s=data||{time:0, level, bodies:[], stock:[[creative?5000:380,creative?1500:95],[[170,55],[380,95],[460,125],[570,165]][level].slice()], id:0, kills:[0,0], result:null,
       players,winner:-1,removed:[],wave:0, raid:[68,46,30,26][level], ai:3, alert:0, engaged:false};
@@ -421,6 +451,12 @@ class Match {
       delete this.s.creative;
     }
     this.s.area=area;
+    const capC=clamp(Math.round((Number(oreCaps?.[0])||DEFAULT_ORE[0])/1000)*1000,1000,50000);
+    const capA=clamp(Math.round((Number(oreCaps?.[1])||DEFAULT_ORE[1])/1000)*1000,1000,50000);
+    if(!Array.isArray(this.s.oreCaps)||this.s.oreCaps.length!==2)this.s.oreCaps=[capC,capA];
+    if(!Array.isArray(this.s.oreLeft)||this.s.oreLeft.length!==ore.length){
+      this.s.oreLeft=ore.map(o=>this.s.oreCaps[o.type]);
+    }
     // Only the host resolves strikes. Preserve the roll sequence across local saves.
     if(!Number.isInteger(this.s.guardSeed))this.s.guardSeed=Math.floor(Math.random()*4294967296);
     // Old 1.1 saves contained only the human faction.
@@ -428,6 +464,9 @@ class Match {
     if(!this.s.strikes)this.s.strikes=[];
     if(!this.s.bonuses)this.s.bonuses=makeBonuses();
     if(!this.s.tech)this.s.tech=this.s.races.map(()=>({}));
+    if(!Array.isArray(this.s.plunderFrac)||this.s.plunderFrac.length!==this.s.races.length){
+      this.s.plunderFrac=this.s.races.map(()=>[0,0]);
+    }
     if(data)for(const b of this.s.bodies){
       const oldShield=b.shield;
       this.prepare(b);
@@ -557,6 +596,36 @@ class Match {
     this.emit('pulse',b,{team},.45);
     return '';
   }
+  oreRemaining(i){
+    if(!Number.isInteger(i)||i<0||!this.s.oreLeft||i>=this.s.oreLeft.length)return 0;
+    return Math.max(0,this.s.oreLeft[i]||0);
+  }
+  hasSkill(team,key,race=this.s.races[team]){
+    return Boolean(this.s.tech[team]?.['sk_'+key]);
+  }
+  skillLockError(team,key,race=this.s.races[team]){
+    if(this.hasSkill(team,key,race))return '';
+    const info=labTechInfo(race,key);
+    return 'Изучите «'+(info?info.name:key)+'» в здании «'+labName(race)+'»';
+  }
+  unlockAllSkills(team=0){
+    const tech=this.s.tech[team]||(this.s.tech[team]={});
+    for(const list of LAB_TECHS)for(const item of list)tech['sk_'+item.key]=1;
+  }
+  labResearch(b,key){
+    if(!b||b.kind!=='lab'||b.build||b.illusion||b.hp<=0)return 'Выберите готовое здание технологий';
+    if(b.study)return 'Идёт исследование';
+    const info=labTechInfo(b.race,key);
+    if(!info)return 'Улучшение недоступно';
+    const skKey='sk_'+key;
+    if(this.s.tech[b.team]?.[skKey])return 'Уже изучено';
+    if(this.all.some(q=>q.team===b.team&&q.kind==='lab'&&q.hp>0&&q.study?.key===skKey))return 'Уже изучается';
+    const free=this.isCreativeOwner(b.team)&&this.s.creative.freeBuild;
+    if(!free&&!this.spend(b.team,info.cost))return 'Не хватает ресурсов';
+    const instant=this.isCreativeOwner(b.team)&&this.s.creative.instantProd;
+    b.study={key:skKey,name:info.name,remaining:instant?0:info.time,total:info.time};
+    return '';
+  }
   // Technology belongs to the commander. Captured units keep their species.
   researchInfo(team,key){
     if(key==='guard')return {level:0,cost:GUARD.cost,time:GUARD.time};
@@ -607,6 +676,7 @@ class Match {
     if(isBuilding(q)||e===q)return false;
     if(q.team===e.team)return false;
     if(key==='jam')return true;
+    if(['hypno','infect','convert'].includes(key)&&!CAPTURE_KINDS.includes(q.kind))return false;
     if(q.hypnosis||q.infection)return false;
     return key!=='infect'||q.race!==e.race;
   }
@@ -662,9 +732,11 @@ class Match {
     if(e.buried)return 'Сначала выйдите на поверхность';
     const s=skills[key];
     if(e.kind!==s.kind||e.race!==s.race||e.illusion||e.build||e.hp<=0)return 'Умение недоступно';
+    const lockErr=this.skillLockError(e.team,key,e.race);
+    if(lockErr)return lockErr;
     if(e.skillCD>0)return 'Перезарядка · '+Math.ceil(e.skillCD)+' с';
     if(s.energy&&e.energy<s.energy)return 'Нужно энергии · '+s.energy;
-    if(!this.canAim(e,q,key))return s.desc;
+    if(!this.canAim(e,q,key))return ['hypno','infect','convert'].includes(key)?'Только дроны и базовая наземная техника':s.desc;
     if(dist(e,q)>s.range+units[q.kind].r)return 'Слишком далеко. Подведите ближе';
     const nextCD=this.abilityCD(e,s.cd);
     const freeCast=this.isCreativeOwner(e.team)&&(this.s.creative.freeBuild||nextCD<=.05);
@@ -691,7 +763,12 @@ class Match {
       case 'hypno':
         q.hypnosis={team:q.team,at:this.s.time+25};
         this.transfer(q,e.team);break;
-      case 'convert':this.transfer(q,e.team);break;
+      case 'convert':
+        this.set(e,'hold');
+        e.converting={id:q.id,at:this.s.time+CONVERT_TIME,total:CONVERT_TIME};
+        this.notify('Переделка цели · 4 с','ok',e.team);
+        this.notify('Вражеский дрон переделывает ваш юнит!','alarm',q.team);
+        break;
     }
     if(key!=='illusion')this.skillFx(e,q,key);
     if(s.energy&&nextCD>.05)e.energy-=s.energy;
@@ -703,6 +780,8 @@ class Match {
   fearLeft(t){return Math.max(0,(this.s.roarAt?.[t]||0)-this.s.time);}
   fear(e){
     if(e.kind!=='healer'||e.race!==0||e.illusion||e.hp<=0||e.fearUntil>this.s.time)return 'Нужна Робозилла';
+    const lockErr=this.skillLockError(e.team,'fear',0);
+    if(lockErr)return lockErr;
     if(this.fearLeft(e.team))return 'Рёв через '+Math.ceil(this.fearLeft(e.team))+' с';
     if(!this.s.roarAt)this.s.roarAt={};
     this.s.roarAt[e.team]=this.s.time+this.abilityCD(e,FEAR_RELOAD,FEAR_RELOAD);
@@ -747,6 +826,8 @@ class Match {
       return '';
     }
     if(e.kind!=='healer'||e.race!==1)return 'Нужен друид';
+    const lockErr=this.skillLockError(e.team,'field',1);
+    if(lockErr)return lockErr;
     if(e.radar)return 'Сначала выключите радар';
     const zeroCD=this.isCreative(e.team)&&this.abilityCD(e,20,20)<=.05;
     if(!zeroCD&&e.fieldUntil>this.s.time)return 'Поле уже активно';
@@ -758,6 +839,53 @@ class Match {
   maintain(e,dt){
     const t=this.s.time;
     if(e.skillCD>0)e.skillCD=e.skillCD<=dt+1e-7?0:e.skillCD-dt;
+    if(e.converting){
+      const q=this.get(e.converting.id);
+      if(!q||q.hp<=0||q.team===e.team||e.fearUntil>t||!this.canAim(e,q,'convert')||
+         dist(e,q)>skills.convert.range+units[q.kind].r+52){
+        delete e.converting;
+        this.notify('Переделка не удалась','alarm',e.team);
+      }else if(t+1e-7>=e.converting.at){
+        delete e.converting;
+        this.transfer(q,e.team);
+        this.skillFx(e,q,'convert');
+      }else{
+        e.dir=heading(e,q);
+        if(dist(e,q)>skills.convert.range+units[q.kind].r-6)this.walk(e,q,dt,skills.convert.range-12);
+      }
+    }
+    if(e.dismantle){
+      const q=this.get(e.dismantle.id);
+      if(!q||q.hp<=0||q.team===e.team||!isBuilding(q)||e.fearUntil>t||
+         dist(e,q)>DISMANTLE_RANGE+units[q.kind].r+28){
+        delete e.dismantle;
+      }else{
+        e.dir=heading(e,q);
+        e.dismantle.left-=dt;
+        e.dismantle.tick=(e.dismantle.tick||0)+dt;
+        if(e.dismantle.tick>=DISMANTLE_TICK-1e-7){
+          e.dismantle.tick-=DISMANTLE_TICK;
+          const dmg=DISMANTLE_DMG*this.reduction(q);
+          this.hit(q,dmg);
+          this.emit('spark',point(q.x,q.y-16),{heavy:true,seed:e.id},.28);
+          this.skillFx(e,q,'dismantle');
+          const cost=stats(q.kind,q.race).cost;
+          const gc=Math.max(10,Math.round(cost[0]*.5/30));
+          const ga=cost[1]>0?Math.max(3,Math.round(cost[1]*.5/30)):2;
+          this.s.stock[e.team][0]+=gc;
+          this.s.stock[e.team][1]+=ga;
+          if(!e.team||this.s.players){
+            this.emit('income',e,{team:e.team,res:0,amount:gc},.72);
+            if(ga>0)this.emit('income',point(e.x+16,e.y-10),{team:e.team,res:1,amount:ga},.72);
+          }
+          if(q.hp<=0){this.destroy(e,q);delete e.dismantle;}
+        }
+        if(e.dismantle&&e.dismantle.left<=1e-7){
+          delete e.dismantle;
+          this.notify('Разборка завершена','ready',e.team);
+        }
+      }
+    }
     if(e.infection&&e.infection.at<=t+1e-7){
       const team=e.infection.team;delete e.infection;
       if(!this.s.removed.includes(team)){this.transfer(e,team);this.skillFx(e,e,'infect');}
@@ -992,26 +1120,90 @@ class Match {
     this.refresh();
     return '';
   }
+  startConstruction(drone,k,p,race=drone.race){
+    const t=drone.team;
+    const err=this.check(t,k,race)||this.siteError(t,k,p,drone.id);
+    if(err)return err;
+    if(k!=='hq'&&!(this.isCreativeOwner(t)&&this.s.creative.freeBuild)){
+      const nearBase=this.buildings.some(b=>b.team===t&&!b.build&&!b.illusion&&dist(b,p)<232);
+      if(!nearBase)return 'Выберите место ближе к своей базе';
+    }
+    const instant=this.isCreativeOwner(t)&&this.s.creative.instantBuild;
+    const free=this.isCreativeOwner(t)&&this.s.creative.freeBuild;
+    const b=this.spawn(k,t,p,0,race);
+    if(instant){
+      b.build=0;b.hp=this.maxHP(b);
+    }else{
+      b.build=units[k].time;b.hp=Math.ceil(this.maxHP(b)*.25);
+    }
+    if(!free)this.pay(t,k,1,race);
+    if(race===0&&b.build>0){
+      // Союз: дрон остаётся на стройплощадке и строит здание, затем освобождается.
+      b.unionBuild=true;b.builder=drone.id;
+      drone.constructing=b.id;
+    }else if(race===2){
+      // Хитары: дрон превращается в здание, и оно растёт само.
+      drone.hp=0;
+      this.emit('skill',b,{team:t,skill:'infect',sx:drone.x,sy:drone.y},.65);
+    }else if(race===1){
+      // Люмены: дрон запускает телепортацию здания и сразу освобождается.
+      this.emit('pulse',b,{team:t},.85);
+    }
+    this.refresh();
+    return '';
+  }
   orderBuild(t,actor,k,p){
     const race=actor?actor.race:this.s.races[t];
-    const direct=this.build(t,k,p,race);
-    if(!direct||k!=='hq')return direct;
+    if(this.isCreativeOwner(t)&&this.s.creative.instantBuild&&this.s.creative.freeBuild){
+      return this.build(t,k,p,race);
+    }
+    if(!actor||actor.kind!=='drone'||actor.team!==t||actor.illusion||actor.hp<=0||actor.fearUntil>this.s.time){
+      return 'Выберите дрона для строительства';
+    }
     const resErr=this.check(t,k,race);
     if(resErr)return resErr;
-    const drone=actor?.kind==='drone'&&!actor.illusion&&actor.hp>0&&!(actor.fearUntil>this.s.time)?actor:
-      this.all.filter(b=>b.team===t&&b.kind==='drone'&&!b.illusion&&b.hp>0&&!(b.fearUntil>this.s.time))
-        .sort((a,b)=>Number(!!a.cast)-Number(!!b.cast)||dist(a,p)-dist(b,p))[0];
-    if(!drone)return direct;
-    const sErr=this.siteError(t,k,p,drone.id);
+    const sErr=this.siteError(t,k,p,actor.id);
     if(sErr&&sErr!=='Место занято техникой')return sErr;
-    this.set(drone,'idle');
-    drone.cast={type:'hq',x:p.x,y:p.y,race:drone.race};
+    if(k!=='hq'&&!(this.isCreativeOwner(t)&&this.s.creative.freeBuild)){
+      const nearBase=this.buildings.some(b=>b.team===t&&!b.build&&!b.illusion&&dist(b,p)<232);
+      if(!nearBase)return 'Выберите место ближе к своей базе';
+    }
+    this.set(actor,'idle');
+    actor.cast={type:'buildSite',kind:k,x:p.x,y:p.y,race};
     return '';
+  }
+  orderDismantle(e,q,p){
+    if(!e||e.kind!=='healer'||e.race!==0||e.illusion||e.build||e.hp<=0||e.fearUntil>this.s.time)return 'Нужна Робозилла';
+    const lockErr=this.skillLockError(e.team,'dismantle',0);
+    if(lockErr)return lockErr;
+    if(q){
+      if(!isBuilding(q)||q.team===e.team||q.hp<=0||!this.visible(q,e.team))return 'Выберите вражеское здание';
+      const reach=DISMANTLE_RANGE+units[q.kind].r;
+      if(dist(e,q)<=reach){
+        this.set(e,'hold');
+        e.dismantle={id:q.id,left:DISMANTLE_TIME,tick:0};
+        this.notify('Разборка здания · 15 с','ready',e.team);
+        return '';
+      }
+      this.set(e,'idle');
+      e.cast={type:'dismantle',id:q.id,x:q.x,y:q.y};
+      return '';
+    }
+    if(p){
+      const near=this.findCastTarget(e,p,u=>isBuilding(u)&&u.team!==e.team&&this.visible(u,e.team),95);
+      if(near)return this.orderDismantle(e,near,null);
+      this.set(e,'idle');
+      e.cast={type:'dismantle',id:0,x:p.x,y:p.y};
+      return '';
+    }
+    return 'Выберите вражеское здание для разборки';
   }
   orderSkill(e,key,q,p){
     if(!Object.prototype.hasOwnProperty.call(skills,key))return 'Нет такого умения';
     const s=skills[key];
     if(!e||e.kind!==s.kind||e.race!==s.race||e.illusion||e.build||e.hp<=0||e.fearUntil>this.s.time)return 'Умение недоступно';
+    const lockErr=this.skillLockError(e.team,key,e.race);
+    if(lockErr)return lockErr;
     if(e.buried)this.surface(e);
     if(e.skillCD>0)return 'Перезарядка · '+Math.ceil(e.skillCD)+' с';
     if(s.energy&&e.energy<s.energy)return 'Нужно энергии · '+s.energy;
@@ -1040,6 +1232,8 @@ class Match {
   }
   orderCannon(e,q,p){
     if(!isTitan(e)||e.hp<=0||e.fearUntil>this.s.time)return 'Нужен «Титан»';
+    const lockErr=this.skillLockError(e.team,'cannon',0);
+    if(lockErr)return lockErr;
     if(e.charge||e.jammedUntil>this.s.time)return 'Орудие занято или заглушено';
     const zeroCD=this.isCreative(e.team)&&this.abilityCD(e,25,25)<=.05;
     if(!zeroCD&&e.energy<100)return 'Для выстрела нужно 100 энергии';
@@ -1072,6 +1266,8 @@ class Match {
       return this.support(e);
     }
     if(e.kind!=='healer'||e.race!==1)return 'Нужен друид';
+    const lockErr=this.skillLockError(e.team,'field',1);
+    if(lockErr)return lockErr;
     const zeroCD=this.isCreative(e.team)&&this.abilityCD(e,20,20)<=.05;
     if(!zeroCD&&e.fieldUntil>this.s.time)return 'Поле уже активно';
     if(!zeroCD&&e.energy<60)return 'Для поля нужно 60 энергии';
@@ -1093,6 +1289,9 @@ class Match {
   }
   orderRepair(e,q,p){
     if(!e||!['drone','healer'].includes(e.kind)||e.race!==0||e.illusion||e.build||e.hp<=0||e.fearUntil>this.s.time)return 'Умение недоступно';
+    if(q&&e.kind==='drone'&&q.team===e.team&&q.unionBuild&&q.build>0&&q.hp>0){
+      this.set(e,'idle');e.constructing=q.id;q.builder=e.id;return '';
+    }
     if(this.s.stock[e.team][0]<(e.kind==='healer'?3:2))return 'Мало кристаллов для ремонта';
     if(q){
       if(q===e||q.team!==e.team||q.hp<=0||q.build||q.illusion||q.cloaked||q.buried)return 'Выберите своего бойца или готовое здание';
@@ -1122,6 +1321,46 @@ class Match {
   stepCast(e,dt){
     const c=e.cast;
     if(!c)return;
+    if(c.type==='buildSite'){
+      const p=point(c.x,c.y),reach=units[c.kind].r+24;
+      if(dist(e,p)<=reach){
+        delete e.cast;this.set(e,'idle');
+        const err=this.startConstruction(e,c.kind,p,c.race??e.race);
+        if(err)this.notify(err,'error',e.team);
+        else this.notify(this.name(c.kind,e.team,c.race??e.race)+' строится','ready',e.team);
+        return;
+      }
+      if(this.walk(e,p,dt,Math.max(18,reach-6))&&dist(e,p)>reach+14){
+        delete e.cast;this.set(e,'idle');
+        this.notify('Не удалось подойти к месту постройки','error',e.team);
+      }
+      return;
+    }
+    if(c.type==='dismantle'){
+      let q=c.id?this.get(c.id):null;
+      if(q&&(q.hp<=0||q.team===e.team||!isBuilding(q))){delete e.cast;this.set(e,'idle');return;}
+      if(q&&!this.visible(q,e.team)){c.id=0;q=null;}
+      if(!q){
+        const p=point(c.x,c.y);
+        q=this.findCastTarget(e,p,u=>isBuilding(u)&&u.team!==e.team&&this.visible(u,e.team),110);
+        if(q)c.id=q.id;
+        else{
+          if(dist(e,p)<=DISMANTLE_RANGE||this.walk(e,p,dt,DISMANTLE_RANGE-8)){
+            delete e.cast;this.set(e,'idle');
+            this.notify('В указанной точке нет вражеского здания','error',e.team);
+          }
+          return;
+        }
+      }
+      c.x=q.x;c.y=q.y;
+      const reach=DISMANTLE_RANGE+units[q.kind].r;
+      if(dist(e,q)<=reach){
+        delete e.cast;this.set(e,'hold');
+        e.dismantle={id:q.id,left:DISMANTLE_TIME,tick:0};
+        this.notify('Разборка здания · 15 с','ready',e.team);
+      }else this.walk(e,q,dt,Math.max(16,reach-8));
+      return;
+    }
     if(c.type==='hq'){
       const p=point(c.x,c.y);
       if(dist(e,p)<=138){
@@ -1245,7 +1484,7 @@ class Match {
   }
   set(e,order,dest=null,target=0){
     if(e.buried||e.charge)return;
-    delete e.cast;
+    delete e.cast;delete e.patrol;delete e.converting;delete e.dismantle;delete e.constructing;
     if(e.repair){e.repair=false;delete e.patient;}
     if(order==='focus'&&e.cloaked)e.cloaked=false;
     e.goal=dest?point(dest.x,dest.y):null;
@@ -1270,6 +1509,7 @@ class Match {
       }
       this.set(e,order,spot,target);
       if(order==='advance')e.pace=pace;
+      if(order==='patrol'&&spot)e.patrol={a:point(e.x,e.y),b:point(spot.x,spot.y),toB:true};
     }
   }
   walk(e,dest,dt,range=3){
@@ -1298,9 +1538,25 @@ class Match {
         if(!e.team||this.s.players)this.emit('income',e,{team:e.team,res:e.resource,amount:e.cargo},.72);
         e.cargo=0;e.repath=0;
       }
-    }else if(this.walk(e,m,dt,23)){
-      e.dir=heading(e,m); e.mining+=dt;
-      if(e.mining>=2.2){e.mining=0;e.resource=m.type;e.cargo=m.type?9:12;e.repath=0;}
+    }else{
+      if(this.oreRemaining(e.mine)<=0){
+        const alt=ore.filter(o=>o.type===m.type&&this.oreRemaining(o.i)>0&&dist(o,e)<420)
+          .sort((a,b)=>dist(a,e)-dist(b,e))[0];
+        if(alt)this.gather(e,alt.i);
+        else{this.set(e,'idle');this.notify(MINE_NAMES[m.type]+' в залежи исчерпаны','alarm',e.team);}
+        return;
+      }
+      if(this.walk(e,m,dt,23)){
+        e.dir=heading(e,m); e.mining+=dt;
+        if(e.mining>=2.2){
+          e.mining=0;
+          const want=m.type?9:12;
+          const take=Math.min(want,this.oreRemaining(e.mine));
+          if(take<=0){this.set(e,'idle');return;}
+          this.s.oreLeft[e.mine]-=take;
+          e.resource=m.type;e.cargo=take;e.repath=0;
+        }
+      }
     }
   }
   emit(type,b,fields,life){
@@ -1371,6 +1627,7 @@ class Match {
   }
   burrow(group,on){
     if(!group.length||group.some(e=>e.kind!=='spy'||e.race!==2||e.illusion||e.hp<=0||e.fearUntil>this.s.time))return 'Выберите шпиона Хитаров';
+    if(on){const lockErr=this.skillLockError(group[0].team,'burrow',2);if(lockErr)return lockErr;}
     for(const e of group){
       if(!on){this.surface(e);continue;}
       this.set(e,'idle');e.cloaked=false;e.buried=true;e.moving=false;
@@ -1379,6 +1636,8 @@ class Match {
   }
   sense(e){
     if(e.kind!=='cruiser'||e.race!==2||e.illusion||e.hp<=0||e.fearUntil>this.s.time)return 'Нужна Матка';
+    const lockErr=this.skillLockError(e.team,'sense',2);
+    if(lockErr)return lockErr;
     const rec=this.abilityCD(e,SENSE_RECOVERY,SENSE_RECOVERY);
     if(rec>.05&&e.senseUntil>this.s.time+1e-7)return 'Чутьё уже активно';
     if(e.senseReady>this.s.time+1e-7&&!(e.senseUntil>this.s.time+1e-7&&rec<=.05))return 'Чутьё через '+Math.ceil(e.senseReady-this.s.time)+' с';
@@ -1388,6 +1647,7 @@ class Match {
   }
   radar(e){
     if((!isTitan(e)&&!(e.kind==='healer'&&e.race===1))||e.illusion||e.hp<=0||e.fearUntil>this.s.time)return 'Нет радара';
+    if(!e.radar){const lockErr=this.skillLockError(e.team,'radar',e.race);if(lockErr)return lockErr;}
     if(e.fieldUntil>this.s.time)return 'Сначала дождитесь окончания поля';
     if(e.charge)return 'Энергопушка заряжается';
     if(!e.radar&&e.energy<1)return 'Подождите, пока накопится энергия';
@@ -1455,6 +1715,8 @@ class Match {
   }
   pulse(b){
     if(b.kind!=='relay'||b.race!==1||b.build)return 'Нужен реактор Люменов';
+    const lockErr=this.skillLockError(b.team,'pulse',1);
+    if(lockErr)return lockErr;
     if(b.cooldown>0)return 'Импульс заряжается';
     for(const e of this.all)if(e.team===b.team&&this.armor(e)&&dist(e,b)<=PULSE_RADIUS)e.shield=this.armor(e);
     b.cooldown=this.abilityCD(b,35,35);
@@ -1468,6 +1730,10 @@ class Match {
     if(!target||target.team===b.team||!isBuilding(target)||target.hp<=0)return 'Выберите вражеское здание';
     if(!this.visible(target,b.team))return 'Сначала разведайте цель';
     if(this.s.strikes.some(s=>s.id===target.id))return 'Цель уже под ударом';
+    if(!counter){
+      const free=this.isCreativeOwner(b.team)&&this.s.creative.freeBuild;
+      if(!free&&!this.spend(b.team,NOVA_COST))return 'Для удара «Новы» нужно 150 кристаллов и 50 янтаря';
+    }
     if(counter)b.capturedNova=false;
     else b.cooldown=this.abilityCD(b,NOVA_RELOAD,NOVA_RELOAD);
     this.s.strikes.push({from:b.id,id:target.id,team:b.team,x:target.x,y:target.y,at:this.s.time+NOVA_DELAY});
@@ -1615,7 +1881,25 @@ class Match {
     }
   }
   destroy(e,enemy){
-    if(!enemy.illusion&&enemy.team!==e.team)this.s.kills[e.team]++;
+    if(!enemy.illusion&&enemy.team!==e.team){
+      this.s.kills[e.team]++;
+      // Люмены — Сифон материи: утилизация уничтоженного врага в ресурсы + восстановление щитов.
+      if(e.race===1&&this.hasSkill(e.team,'siphon',1)){
+        const cost=stats(enemy.kind,enemy.race).cost;
+        const pct=isBuilding(enemy)?.35:.30;
+        const gc=Math.round(cost[0]*pct),ga=Math.round(cost[1]*pct);
+        if(gc>0||ga>0){
+          this.s.stock[e.team][0]+=gc;this.s.stock[e.team][1]+=ga;
+          if(!e.team||this.s.players){
+            if(gc>0)this.emit('income',enemy,{team:e.team,res:0,amount:gc},.8);
+            if(ga>0)this.emit('income',point(enemy.x+16,enemy.y-10),{team:e.team,res:1,amount:ga},.8);
+          }
+        }
+        for(const u of this.all)if(u.team===e.team&&u.hp>0&&this.armor(u)&&dist(u,e)<=160){
+          u.shield=Math.min(this.armor(u),(u.shield||0)+this.armor(u)*.10);
+        }
+      }
+    }
     this.emit('boom',enemy,{r:units[enemy.kind].r,seed:enemy.id},isBuilding(enemy)?1.3:.64);
     if(enemy.kind!=='hq'||enemy.illusion)return;
     const remaining=this.bases(enemy.team);
@@ -1657,7 +1941,19 @@ class Match {
     const by=e.y-(isBuilding(e)?22: a.air?14:4), ty=enemy.y-(isBuilding(enemy)?20:units[enemy.kind].air?14:4);
     this.emit('shot',point(e.x,by),{tx:enemy.x,ty,team:e.team,race:e.race,heavy,kind:e.kind,plasma},heavy?.24:.15);
     this.emit('spark',point(enemy.x,ty),{heavy,seed:e.id},.24);
+    const prevHP=enemy.hp;
     this.hit(enemy,amount,ty);
+    // Хитары — Грабёж: конвертация урона зданиям в ~50% их стоимости.
+    if(isBuilding(enemy)&&!enemy.illusion&&e.race===2&&e.team!==enemy.team&&this.hasSkill(e.team,'plunder',2)){
+      const dealt=Math.max(0,prevHP-Math.max(0,enemy.hp));
+      const ratio=dealt/Math.max(1,this.maxHP(enemy));
+      const cost=stats(enemy.kind,enemy.race).cost;
+      const acc=this.s.plunderFrac[e.team]||(this.s.plunderFrac[e.team]=[0,0]);
+      acc[0]+=cost[0]*.5*ratio;acc[1]+=cost[1]*.5*ratio;
+      const gc=Math.floor(acc[0]),ga=Math.floor(acc[1]);
+      if(gc>0){acc[0]-=gc;this.s.stock[e.team][0]+=gc;if(!e.team||this.s.players)this.emit('income',enemy,{team:e.team,res:0,amount:gc},.72);}
+      if(ga>0){acc[1]-=ga;this.s.stock[e.team][1]+=ga;if(!e.team||this.s.players)this.emit('income',point(enemy.x+14,enemy.y-10),{team:e.team,res:1,amount:ga},.72);}
+    }
     if(!isBuilding(enemy)&&e.race===2&&e.kind==='scout')enemy.slowUntil=this.s.time+3;
     if(this.s.players&&isBuilding(enemy)&&this.s.time>this.s.alarms[enemy.team]){
       this.notify('База под огнём!','alarm',enemy.team);
@@ -1709,6 +2005,13 @@ class Match {
       if(dist(e,target)<=a.range+units[target.kind].r){
         if(e.cooldown<=0)this.shoot(e,target);
       }else if(!fixed)this.walk(e,target,dt,a.range+units[target.kind].r-4);
+    }else if(e.order==='patrol'&&e.patrol){
+      const dest=e.patrol.toB?e.patrol.b:e.patrol.a;
+      if(this.walk(e,dest,dt,10)){
+        e.patrol.toB=!e.patrol.toB;
+        e.goal=e.patrol.toB?e.patrol.b:e.patrol.a;
+        e.trail=[];
+      }
     }else if(e.goal&&this.walk(e,e.goal,dt,7))this.set(e,'idle');
   }
   separate(){
@@ -1737,10 +2040,12 @@ class Match {
   // Supports both solo opponent (team 1) and up to 3 independent bots in network FFA matches.
   botBuild(bt,kind,spots,at=basePos[bt]){
     if(this.check(bt,kind))return false;
+    const worker=this.all.find(e=>e.team===bt&&e.kind==='drone'&&!e.illusion&&e.hp>0&&!e.cast&&!e.constructing&&!(e.fearUntil>this.s.time));
+    if(!worker)return false;
     for(const [x,y] of spots){
       const p=basePoint(bt,x,y);
       p.x+=at.x-basePos[bt].x;p.y+=at.y-basePos[bt].y;
-      if(!this.build(bt,kind,p))return true;
+      if(!this.orderBuild(bt,worker,kind,p))return true;
     }
     return false;
   }
@@ -1781,8 +2086,8 @@ class Match {
     const placing=(k,spots)=>this.botBuild(bt,k,spots,home);
     if(!factories.length)placing('factory',[[393,643],[375,820],[220,550],[456,520],[520,644]]);
     for(const d of workers){
-      if(d.repair||d.goal||d.order==='gather')continue;
-      const nearest=ore.filter(o=>!o.type).sort((a,b)=>dist(a,d)-dist(b,d))[0];
+      if(d.repair||d.goal||d.order==='gather'||d.cast||d.constructing||d.converting)continue;
+      const nearest=ore.filter(o=>!o.type&&this.oreRemaining(o.i)>0).sort((a,b)=>dist(a,d)-dist(b,d))[0];
       if(nearest)this.gather(d,nearest.i);
     }
     for(const b of bases){
@@ -1790,7 +2095,7 @@ class Match {
       const amber=workers.filter(u=>ore[u.mine]?.type===1).length;
       const needAmber=amber<Math.min(2,Math.floor((workers.length+1)/4));
       const cost=o=>dist(b,o)+workers.filter(d=>d.mine===o.i).length*48;
-      const node=ore.filter(o=>o.type===Number(needAmber)&&dist(b,o)<230).sort((a,b2)=>cost(a)-cost(b2))[0];
+      const node=ore.filter(o=>o.type===Number(needAmber)&&this.oreRemaining(o.i)>0&&dist(b,o)<230).sort((a,b2)=>cost(a)-cost(b2))[0];
       b.rally=node?{x:node.x,y:node.y,node:node.i}:null;
       this.produce(b,'drone');
     }
@@ -1828,6 +2133,14 @@ class Match {
     if(l&&army.length>=6&&t>=[Infinity,170,115,95][l]&&money[0]>=GUARD.cost[0]+125){
       const exposed=bases.find(b=>!b.guard&&!b.study);
       if(exposed)this.research(exposed,'guard');
+    }
+    if(l&&!count('lab')&&factories.length&&t>38&&spendable()){
+      placing('lab',[[235,555],[468,540],[330,835],[180,795],[510,695]]);
+    }
+    const labs=own.filter(e=>e.kind==='lab'&&!e.build&&!e.study);
+    if(l&&labs.length&&spendable()){
+      const list=LAB_TECHS[s.races[bt]]||[];
+      for(const lb of labs)for(const item of list)if(!this.labResearch(lb,item.key))break;
     }
     if(l&&t>126&&!count('nova')&&!danger&&money[0]>=650)
       placing('nova',[[160,824],[230,854],[428,478],[385,829],[533,643]]);
@@ -1999,10 +2312,21 @@ class Match {
       e.moving=false; e.cooldown=e.cooldown<=dt+1e-7?0:e.cooldown-dt;e.repath-=dt;
       const a=stats(e.kind,e.race);
       if(e.build){
+        if(e.unionBuild){
+          const builder=this.get(e.builder);
+          if(!builder||builder.hp<=0||builder.constructing!==e.id){continue;}
+        }
         const fullHP=this.maxHP(e);
         e.hp=Math.min(fullHP,e.hp+Math.min(dt,e.build)*fullHP*.75/a.time);
         e.build=e.build<=dt+1e-7?0:e.build-dt;
-        if(!e.build&&(!e.team||this.s.players))this.notify(a.name+' готов','ready',e.team);
+        if(!e.build){
+          if(e.unionBuild){
+            const builder=this.get(e.builder);
+            if(builder&&builder.constructing===e.id){delete builder.constructing;this.set(builder,'idle');}
+            delete e.unionBuild;delete e.builder;
+          }
+          if(!e.team||this.s.players)this.notify(this.name(e.kind,e.team,e.race)+' готов','ready',e.team);
+        }
         continue;
       }
       if(e.illusion){
@@ -2015,8 +2339,14 @@ class Match {
         this.work(e,dt);
         if(e.study&&e.study.key!=='guard'&&(e.study.remaining-=dt)<=1e-7){
           const key=e.study.key, tech=this.s.tech[e.team];
-          tech[key]=(tech[key]||0)+1;delete e.study;
-          this.notify(researchTypes[key]+' · ур. '+tech[key],'ready',e.team);
+          if(key.startsWith('sk_')){
+            const sName=e.study.name||key.slice(3);
+            tech[key]=1;delete e.study;
+            this.notify('Умение открыто · '+sName,'ready',e.team);
+          }else{
+            tech[key]=(tech[key]||0)+1;delete e.study;
+            this.notify(researchTypes[key]+' · ур. '+tech[key],'ready',e.team);
+          }
         }
       }else{
         if(!a.air&&lakeAt(e.x,e.y,30,'lava')){
@@ -2029,6 +2359,18 @@ class Match {
         if(e.kind==='cruiser')this.hangar(e,dt);
       }
       if(e.parent)this.escort(e,dt);
+      else if(e.constructing){
+        const b=this.get(e.constructing);
+        if(!b||b.hp<=0||!b.build){delete e.constructing;this.set(e,'idle');}
+        else{
+          const ang=this.s.time*1.35+e.id*.7,rad=units[b.kind].r+14;
+          const dest=point(clamp(b.x+rad*Math.cos(ang),20,W-20),clamp(b.y+rad*YS*Math.sin(ang),20,H-20));
+          e.repath=0;this.walk(e,dest,dt,4);
+          e.dir=heading(e,b);
+          if(Math.floor(this.s.time*5)%2===0&&Math.random()<.18)this.emit('spark',point(b.x+(e.x-b.x)*.45,b.y+(e.y-b.y)*.45-10),{heavy:false,seed:e.id},.18);
+        }
+      }
+      else if(e.converting||e.dismantle){}
       else if(e.cast)this.stepCast(e,dt);
       else if(a.damage)this.fight(e,dt);
       else if(!a.building){

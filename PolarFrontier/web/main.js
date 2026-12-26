@@ -67,13 +67,13 @@ function openModal(which){
   if(which==='help')helpPage=0;
   if(which==='level'){
     setup={race:game.s.races[0],opponent:game.s.races[1],level:game.s.level,area:game.s.area,
-      creative:Boolean(game.s.creative),back:previous};
+      ore:(game.s.oreCaps||DEFAULT_ORE).slice(),creative:Boolean(game.s.creative),back:previous};
   }
   clearMode();banner=null;lastView='';save();
 }
 function closeModal(){modal='';creativePad=null;lastView='';lastTick=performance.now();carry=0;}
-function newGame(lvl,races=game.s.races,fieldArea=game.s.area,creative=false){
-  game=new Match(lvl,null,0,races,fieldArea,creative);lan.target=-1;
+function newGame(lvl,races=game.s.races,fieldArea=game.s.area,creative=false,oreCaps=game.s.oreCaps||DEFAULT_ORE){
+  game=new Match(lvl,null,0,races,fieldArea,creative,null,oreCaps);lan.target=-1;
   cameraStart(); speed=1;
   banner=null;transition=0;
   closeModal();
@@ -255,7 +255,21 @@ function fieldTap(p){
     toast(node===undefined?'Точка сбора назначена':'Новые дроны начнут добычу · '+MINE_NAMES[dep.type]);
     clearMode();audio.play('move');return;
   }
+  if(mode==='dismantle'){
+    const target=aimEntityAt(at,q=>isBuilding(q)&&q.team!==me);
+    const err=issue('dismantle',[e],target?{enemy:target.id}:{p:point(at.x,at.y)});
+    if(err){warn(err);return;}
+    game.emit('target',target||at,{},.75);
+    toast(target?'Разборка · '+game.name(target.kind,target.team,target.race):'В пути · Разборка',GOLD);
+    audio.play('move');clearMode();return;
+  }
+  if(mode==='patrol'){send(group,'patrol',at);toast('Патрулирование',LIME);return;}
   if(mode==='advance'){send(group,'advance',at);return;}
+  if(e.kind==='drone'&&e.race===0&&b&&b.team===me&&b.unionBuild&&b.build>0){
+    const err=issue('repairTarget',[e],{enemy:b.id});
+    if(err)warn(err);else{toast('Продолжение стройки',CYAN);audio.play('ok');}
+    return;
+  }
   if(e.repair&&b&&b!==e&&b.team===me&&!b.illusion&&!b.build&&!b.cloaked&&!b.buried&&b.hp<game.maxHP(b)){
     const err=issue('repairTarget',[e],{enemy:b.id});
     if(err)warn(err);else toast('Ремонт · '+game.name(b.kind,me,b.race));
@@ -387,7 +401,7 @@ function up(ev){
       audio.play('ok');area.act();
     }
   }else if(!old.moved&&!modal)fieldTap(p);
-  if(!modal&&['skill','cannon','field','repair'].includes(mode)&&view().length!==1)clearMode();
+  if(!modal&&['skill','cannon','field','repair','dismantle'].includes(mode)&&view().length!==1)clearMode();
   if(!modal)save();
   draw();
 }

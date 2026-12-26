@@ -179,6 +179,17 @@ function glyph(sym,x,y,col=WHITE,factor=1){
   if(sym==='fix'){
     poly([-3,-12,3,-12,3,-3,12,-3,12,3,3,3,3,12,-3,12,-3,3,-12,3,-12,-3,-3,-3],col);
   }
+  if(sym==='patrol'){
+    ln(-13,-5,10,-5,2.2);poly([5,-10,13,-5,5,0],col);
+    ln(13,5,-10,5,2.2);poly([-5,0,-13,5,-5,10],col);
+  }
+  if(sym==='dismantle'){
+    oval(-5,-5,6,6,null,col,2.4);ln(-1,-1,11,11,3.2);poly([7,12,13,12,13,6],col);
+  }
+  if(sym==='lab'){
+    ln(-6,-11,6,-11);ln(-3,-11,-3,-3);ln(3,-11,3,-3);
+    poly([-3,-3,-11,10,11,10,3,-3],null,col,2);poly([-6,3,-9,8,9,8,6,3],col);
+  }
   c.restore();
 }
 function btn(id,x,y,w,h,fn,tint='',small=false){
@@ -283,7 +294,7 @@ function miniMap(){
   c.save(); c.beginPath();c.rect(x,y,w,h); c.clip();
   if(terrainImage())c.drawImage(overview,x,y,w,h);
   fill(x,y,w,h,'#091b30a6');
-  for(const o of ore)fill(x+o.x*w/W-1,y+o.y*h/H-1,2,2,o.type?GOLD:'#46eeff');
+  for(const o of ore)if(game.oreRemaining(o.i)>0)fill(x+o.x*w/W-1,y+o.y*h/H-1,2,2,o.type?GOLD:'#46eeff');
   for(const b of game.s.bonuses)if(b.readyAt<=game.s.time){
     const sx=x+b.x*w/W,sy=y+b.y*h/H;
     poly([sx-3,sy,sx,sy-3,sx+3,sy,sx,sy+3],bonusColor[b.kind],'#060923',.7);
@@ -324,7 +335,10 @@ function typeStatus(e){
   if(e.kind==='nova')return e.cooldown>0?'Заряд · '+Math.ceil(e.cooldown)+' с':'Готова к удару';
   if(e.kind==='relay')return '+8 к лимиту';
   if(e.kind==='tower')return 'Автооборона';
+  if(e.kind==='lab')return e.study?'Изучение · '+Math.ceil(e.study.remaining)+' с':'Умения · '+labName(e.race);
   if(e.kind==='factory')return e.rally?'Сбор назначен':'Производство';
+  if(e.constructing)return 'Строит здание';
+  if(e.order==='patrol')return 'Патруль';
   if(e.order==='gather')return MINE_NAMES[ore[e.mine].type];
   if(e.target)return 'Огонь по цели';
   if(e.order==='hold')return 'Оборона';
@@ -335,7 +349,8 @@ function castTitle(c){
   if(!c)return '';
   if(c.type==='cannon')return 'Энергопушка';
   if(c.type==='field')return 'Поле';
-  if(c.type==='hq')return 'Штаб';
+  if(c.type==='hq'||c.type==='buildSite')return 'Стройка';
+  if(c.type==='dismantle')return 'Разборка';
   if(c.type==='repairSpot')return 'Ремонт';
   if(c.type==='skill'&&skills[c.key])return skills[c.key].name;
   return 'Умение';
@@ -344,6 +359,8 @@ function specialStatus(e){
   const left=at=>Math.ceil(at-game.s.time)+' с';
   if(e.fearUntil>game.s.time)return 'Страх · '+left(e.fearUntil);
   if(e.illusion)return 'Иллюзия · '+left(e.until);
+  if(e.converting)return 'Переделка · '+Math.max(1,Math.ceil(e.converting.at-game.s.time))+' с';
+  if(e.dismantle)return 'Разборка · '+Math.max(1,Math.ceil(e.dismantle.left))+' с';
   if(e.cast)return 'В пути · '+castTitle(e.cast);
   if(e.buried)return 'Под землёй · '+Math.floor(e.energy)+'%';
   if(e.charge)return 'Зарядка · '+Math.max(0,e.charge.at-game.s.time).toFixed(1)+' с';
@@ -423,7 +440,7 @@ function actions(group){
       {sym:'close',name:'Готово',fn:()=>clearMode(),color:RED}
     ];
   }
-  if(['place','rally','advance','strike','skill','cannon','field','repair'].includes(mode)){
+  if(['place','rally','advance','patrol','strike','skill','cannon','field','repair','dismantle'].includes(mode)){
     const cancel={sym:'close',name:'Отмена',fn:()=>clearMode(),color:RED};
     if(e&&group.length===1&&mode==='skill'&&e.kind==='spy'&&e.race===1){
       const alt=plan==='hypno'?'illusion':'hypno',info=skills[alt];
@@ -455,8 +472,11 @@ function actions(group){
     const h=game.hq(me,e);if(h)send(group,'move',game.nav.free(point(h.x,h.y+57),h));
   }};
   const advance={sym:'advance',name:'Вперёд',fn:()=>setMode('advance')};
+  const patrol={sym:'patrol',name:'Патруль',color:LIME,fn:()=>setMode('patrol')};
   const support=name=>({sym:'fix',name,color:LIME,fn:()=>{
     if(e.kind==='healer'&&e.race===1){
+      const lockErr=game.skillLockError(me,'field',1);
+      if(lockErr){warn(lockErr);return;}
       const zeroCD=game.isCreative(me)&&game.abilityCD(e,20,20)<=.05;
       if(!zeroCD&&e.fieldUntil>game.s.time){warn('Поле уже активно');return;}
       if(!zeroCD&&e.energy<60){warn('Для поля нужно 60 энергии');return;}
@@ -466,12 +486,16 @@ function actions(group){
     }
     const err=issue('support',[e]);if(err)warn(err);
   }});
-  const radar={sym:'radar',name:e.radar?'Откл.':'Радар',color:e.radar?LIME:CYAN,fn:()=>{
+  const radarHas=game.hasSkill(me,'radar',e.race);
+  const radar={sym:'radar',name:!radarHas?'🔒 Радар':e.radar?'Откл.':'Радар',color:!radarHas?DIM:e.radar?LIME:CYAN,fn:()=>{
     const err=issue('radar',[e]);if(err)warn(err);
   }};
   const skill=key=>{
-    const info=skills[key],busy=e.skillCD>0;
-    return {sym:key,name:busy?Math.ceil(e.skillCD)+' с':info.name,color:busy?DIM:key==='blood'?LIME:'#efbaff',fn:()=>{
+    const info=skills[key],busy=e.skillCD>0,unlocked=game.hasSkill(me,key,e.race);
+    return {sym:key,name:!unlocked?'🔒 '+info.name:busy?Math.ceil(e.skillCD)+' с':info.name,
+      color:!unlocked||busy?DIM:key==='blood'?LIME:'#efbaff',fn:()=>{
+      const lockErr=game.skillLockError(me,key,e.race);
+      if(lockErr){warn(lockErr);return;}
       if(e.skillCD>0){warn('Перезарядка · '+Math.ceil(e.skillCD)+' с');return;}
       if(info.energy>e.energy){warn('Нужно энергии · '+info.energy);return;}
       banner=null;setMode('skill',key);
@@ -479,26 +503,37 @@ function actions(group){
   };
   if(group.length===1&&e.illusion)return isBuilding(e)?[]:isArmy(e)?[hold,retreat]:[retreat];
   if(e.kind==='factory')return [...['scout','tank','wing'].map(make),sheet('hangar','Ангар'),rally];
+  if(e.kind==='lab')return [sheet('lab',e.study?Math.ceil(e.study.remaining)+' с':'Умения')];
   if(e.kind==='hq'){
     const counter={sym:'counter',name:'Ответить',color:GOLD,fn:()=>{banner=null;setMode('strike');}};
-    return [make('drone'),rally,build,e.capturedNova?counter:make('nova'),sheet('tech',e.study?Math.ceil(e.study.remaining)+' с':'Наука')];
+    return [make('drone'),rally,...(e.capturedNova?[counter]:[]),sheet('tech',e.study?Math.ceil(e.study.remaining)+' с':'Наука')];
   }
   if(e.kind==='drone'){
     const stop={sym:'hold',name:'Стоп',fn:()=>issue('idle',[e])};
-    return [stop,make('hq'),build,...(e.race===0?[support(e.repair?'Выкл.':'Ремонт'),skill('convert')]:[make('nova')])];
+    return [stop,build,...(e.race===0?[support(e.repair?'Выкл.':'Ремонт'),skill('convert')]:[])];
   }
-  if(e.kind==='nova')return [{sym:'target',name:e.cooldown>0?'Заряд · '+Math.ceil(e.cooldown)+' с':'Нанести удар',color:RED,
-    fn:()=>{if(e.cooldown>0)warn('Орудие перезаряжается');else setMode('strike');}},build];
-  if(e.kind==='relay'&&e.race===1)return [{sym:'pulse',name:e.cooldown>0?Math.ceil(e.cooldown)+' с':'Импульс',color:CYAN,
-    fn:()=>{const err=issue('pulse',[e]);if(err)warn(err);}},build];
+  if(e.kind==='nova')return [{sym:'target',name:e.cooldown>0?'Заряд · '+Math.ceil(e.cooldown)+' с':'Удар 150/50',color:RED,
+    fn:()=>{if(e.cooldown>0)warn('Орудие перезаряжается');else setMode('strike');}}];
+  if(e.kind==='relay'&&e.race===1){
+    const pHas=game.hasSkill(me,'pulse',1);
+    return [{sym:'pulse',name:!pHas?'🔒 Импульс':e.cooldown>0?Math.ceil(e.cooldown)+' с':'Импульс',color:!pHas?DIM:CYAN,
+      fn:()=>{const err=issue('pulse',[e]);if(err)warn(err);}}];
+  }
   if(group.length===1&&e.kind==='healer'){
     if(!e.race){
-      const cd=Math.ceil(game.fearLeft(me));
-      return [support(e.repair?'Выкл.':'Ремонт'),{sym:'fear',name:cd?cd+' с':'Рёв',color:cd?DIM:GOLD,
-        fn:()=>{const err=issue('fear',[e]);if(err)warn(err);}},hold,retreat];
+      const cd=Math.ceil(game.fearLeft(me)),fHas=game.hasSkill(me,'fear',0),dHas=game.hasSkill(me,'dismantle',0);
+      return [
+        support(e.repair?'Выкл.':'Ремонт'),
+        {sym:'dismantle',name:!dHas?'🔒 Разборка':e.dismantle?Math.ceil(e.dismantle.left)+' с':'Разборка',color:!dHas?DIM:GOLD,
+          fn:()=>{const err=game.skillLockError(me,'dismantle',0);if(err){warn(err);return;}banner=null;setMode('dismantle');}},
+        {sym:'fear',name:!fHas?'🔒 Рёв':cd?cd+' с':'Рёв',color:!fHas||cd?DIM:GOLD,
+          fn:()=>{const err=issue('fear',[e]);if(err)warn(err);}},
+        patrol,hold
+      ];
     }
-    const field=e.fieldUntil>game.s.time?'Поле · '+Math.ceil(e.fieldUntil-game.s.time)+' с':'Поле · 60';
-    return [...(e.race===1?[support(field),radar]:[skill('blood')]),hold,retreat];
+    const fldHas=game.hasSkill(me,'field',1);
+    const field=!fldHas?'🔒 Поле':e.fieldUntil>game.s.time?'Поле · '+Math.ceil(e.fieldUntil-game.s.time)+' с':'Поле · 60';
+    return [...(e.race===1?[support(field),radar]:[skill('blood')]),patrol,hold,retreat];
   }
   if(group.every(b=>b.kind==='spy'&&!b.illusion)){
     const on=!group.every(b=>b.cloaked);
@@ -507,39 +542,43 @@ function actions(group){
     }};
     const abilities=group.length===1?[['jam'],['hypno','illusion'],['infect']][e.race].map(skill):[advance];
     if(group.every(u=>u.race===2)){
-      const dig=!group.every(u=>u.buried);
-      const burrow={sym:'burrow',name:dig?'Закопаться':'Вылезти',color:LIME,fn:()=>{
+      const dig=!group.every(u=>u.buried),bHas=game.hasSkill(me,'burrow',2);
+      const burrow={sym:'burrow',name:dig?(!bHas?'🔒 Засада':'Закопаться'):'Вылезти',color:!bHas&&dig?DIM:LIME,fn:()=>{
         const err=issue('burrow',group,{on:dig});if(err)warn(err);
       }};
       if(!dig)return [burrow];
       abilities.push(burrow);
     }
-    return [toggle,...abilities,hold,retreat];
+    return [toggle,...abilities,patrol,hold];
   }
   if(group.length===1&&isTitan(e)){
-    const zeroCD=game.isCreative(me)&&game.abilityCD(e,25,25)<=.05;
+    const zeroCD=game.isCreative(me)&&game.abilityCD(e,25,25)<=.05,cHas=game.hasSkill(me,'cannon',0);
     return [
       radar,
-      {sym:'cannon',name:e.charge?Math.max(0,e.charge.at-game.s.time).toFixed(1)+' с':'Энергопушка',
-        color:!zeroCD&&e.energy<100?DIM:GOLD,fn:()=>{
+      {sym:'cannon',name:!cHas?'🔒 Пушка':e.charge?Math.max(0,e.charge.at-game.s.time).toFixed(1)+' с':'Энергопушка',
+        color:!cHas||(!zeroCD&&e.energy<100)?DIM:GOLD,fn:()=>{
+          const lockErr=game.skillLockError(me,'cannon',0);if(lockErr){warn(lockErr);return;}
           if(!zeroCD&&e.energy<100){warn('Для выстрела нужно 100 энергии');return;}
           if(e.radar)issue('radar',[e]);
           banner=null;setMode('cannon');
       }},
-      {sym:'target',name:'Штурм',color:RED,fn:assault},hold,retreat
+      {sym:'target',name:'Штурм',color:RED,fn:assault},patrol,hold
     ];
   }
   const active=Math.ceil((e.senseUntil||0)-game.s.time-1e-7),recover=Math.ceil((e.senseReady||0)-game.s.time-1e-7);
-  if(isArmy(e))return [
+  if(isArmy(e)){
+    const sHas=game.hasSkill(me,'sense',2);
+    return [
     ...(group.length===1&&e.kind==='cruiser'&&e.race===2?[{
-      sym:'sense',name:active>0?'Поиск '+active+' с':recover>0?'Ждать '+recover+' с':'Чутьё',
-      color:active>0?LIME:recover>0?DIM:GOLD,fn:()=>{
+      sym:'sense',name:!sHas?'🔒 Чутьё':active>0?'Поиск '+active+' с':recover>0?'Ждать '+recover+' с':'Чутьё',
+      color:!sHas?DIM:active>0?LIME:recover>0?DIM:GOLD,fn:()=>{
         const err=issue('sense',[e]);if(err)warn(err);
       }}]:[]),
     ...(group.length===1&&e.kind==='cruiser'&&e.race===1?[make('escort')]:[]),
-    {sym:'target',name:'Штурм',color:RED,fn:assault},advance,hold,retreat
-  ];
-  return [build,make('hq'),make('nova')];
+    {sym:'target',name:'Штурм',color:RED,fn:assault},advance,patrol,hold,retreat
+    ];
+  }
+  return [];
 }
 function bottomBar(){
   const sl=safe.l,sr=safe.r,rt=sw-sr,aw=safeW();
@@ -564,21 +603,24 @@ function bottomBar(){
   infoPanel(group,200+sl,y+5,iw-7);
   const options=actions(group), total=rt-qw-34-split;
   const gap=7, step=(total+gap)/options.length;
-  if(['build','hangar','tech'].includes(mode))return;
+  if(['build','hangar','tech','lab'].includes(mode))return;
   if(mode||!options.length){
     const cr=game.s.creative||{},pt=cr.placeTeam||0,pr=validRace(cr.placeRace)?cr.placeRace:game.s.races[pt];
     const hint=mode==='creativePlace'?'Мгновенно · '+game.name(plan,pt,pr):
       mode==='cannon'?'Энергопушка':mode==='field'?'Поле лечения':mode==='repair'?'Ремонт':
-      mode==='skill'?skills[plan].name:mode==='strike'?(e?.kind==='hq'?'Ответный удар':'Удар «Новы»'):
-      mode==='place'?units[plan].name:mode==='rally'?'Точка сбора':mode==='advance'?'Наступление':
+      mode==='dismantle'?'Разборка (15 с)':mode==='patrol'?'Патрулирование':
+      mode==='skill'?skills[plan].name:mode==='strike'?(e?.kind==='hq'?'Ответный удар':'Удар «Новы» (150/50)'):
+      mode==='place'?game.name(plan,me,e?.race??game.s.races[me]):mode==='rally'?'Точка сбора':mode==='advance'?'Наступление':
       e?.illusion?'Иллюзия':'Идёт стройка';
     const sub=mode==='creativePlace'?'Касайтесь карты для установки ('+(pt?'Врагу':'Себе')+' · '+RACES[pr].name+')':
       mode==='cannon'?'Коснитесь врага (вне радиуса — подойдёт сам)':
+      mode==='dismantle'?'Коснитесь вражеского здания (15 с урона и ресурсов)':
+      mode==='patrol'?'Коснитесь точки — отряд будет патрулировать туда и обратно':
       mode==='field'?'Коснитесь союзника или точки на карте':
       mode==='repair'?'Коснитесь повреждённого союзника или здания':
       mode==='skill'?skills[plan].desc+' · вне круга подойдёт сам':
       mode==='strike'?'Коснитесь видимого здания врага':mode==='place'?
-      plan==='hq'?'Коснитесь места (далеко — дрон подойдёт сам)':'Коснитесь свободного места у базы':
+      'Дрон подъедет к месту и начнёт строительство':
       mode==='rally'&&e.kind==='hq'?'Выберите залежь или точку на земле':mode?'Коснитесь точки на карте':
       e?.illusion?'Ложная цель':e?'До готовности '+Math.ceil(e.build)+' с':'Выберите здание или технику';
     const textW=Math.max(120,total-(mode?options.length*85+22:110));
@@ -647,7 +689,7 @@ function bottomBar(){
   }
 }
 function modalView(){
-  if(modal==='level'){withPanelScale(734,460,raceMenu);return;}
+  if(modal==='level'){withPanelScale(734,504,raceMenu);return;}
   if(modal==='creative'){withPanelScale(742,472,creativeMenu);return;}
   if(['lan','join','lobby','connecting','netMenu','leave'].includes(modal)){
     hits=[];zone('shade',0,0,sw,sh,null);fill(0,0,sw,sh,'#020c1ccc');
@@ -946,11 +988,12 @@ function draw(){
   c.imageSmoothingEnabled=true;
   hits=[];
   paintWorld();topBar();bottomBar();
-  if(!['build','hangar','tech'].includes(mode)&&!modal)specialistBar();
+  if(!['build','hangar','tech','lab'].includes(mode)&&!modal)specialistBar();
   if(mode==='build'&&!modal)withPanelScale(676,390,buildMenu);
   if(mode==='hangar'&&!modal)withPanelScale(718,406,hangarMenu);
   if(mode==='tech'&&!modal)withPanelScale(718,482,techMenu);
-  if(!['build','hangar','tech'].includes(mode)&&banner&&banner.end>elapsed){
+  if(mode==='lab'&&!modal)withPanelScale(718,482,labMenu);
+  if(!['build','hangar','tech','lab'].includes(mode)&&banner&&banner.end>elapsed){
     const sl=safe.l,rt=sw-safe.r;
     const w=Math.min(Math.max(180,safeW()-365),Math.max(180,banner.text.length*8.4+38));
     const cx=Math.min(rt-w/2-8,Math.max(safeCX(),250+sl+w/2));
@@ -981,21 +1024,22 @@ function dialogPanel(w,h,title){
 const mapTitle=a=>MAPS[a].name+' ×'+a;
 const nextArea=a=>a===4?1:a*2;
 function raceMenu(){
-  const {x,y,l}=dialogPanel(726,452,'ВЫБЕРИТЕ РАСУ');
+  const {x,y,l}=dialogPanel(726,496,'ВЫБЕРИТЕ РАСУ');
+  if(!Array.isArray(setup.ore)||setup.ore.length!==2)setup.ore=DEFAULT_ORE.slice();
   const selectedRace=setup.race;
   for(let i=0;i<3;i++){
     const r=RACES[i],left=l+18+i*234,mid=left+111,on=i===selectedRace;
-    btn('race'+i,left,y+63,222,239,()=>{setup.race=i;},on?CYAN:'');
+    btn('race'+i,left,y+59,222,235,()=>{setup.race=i;},on?CYAN:'');
     if(on){
-      brackets(mid,y+182,109,117,r.color,12,2);
-      glyph('yes',left+199,y+85,r.color,.8);
+      brackets(mid,y+176,109,115,r.color,12,2);
+      glyph('yes',left+199,y+81,r.color,.8);
     }
-    label(r.name,mid,y+88,20,r.color,'center','Russo');
-    glow(mid,y+148,73,r.color,on?.19:.07);
-    imageUnit('hq',0,0,mid-10,y+164,.92,i);
-    imageUnit('tank',0,7,mid+48,y+170,1.46,i);
-    imageUnit('wing',0,1,mid-61,y+131,1.2,i);
-    for(let j=0;j<r.detail.length;j++)label(r.detail[j],mid,y+214+21*j,16,on?WHITE:'#c0d4e4','center','Exo',206);
+    label(r.name,mid,y+83,20,r.color,'center','Russo');
+    glow(mid,y+142,73,r.color,on?.19:.07);
+    imageUnit('hq',0,0,mid-10,y+158,.92,i);
+    imageUnit('tank',0,7,mid+48,y+164,1.46,i);
+    imageUnit('wing',0,1,mid-61,y+125,1.2,i);
+    for(let j=0;j<r.detail.length;j++)label(r.detail[j],mid,y+208+21*j,16,on?WHITE:'#c0d4e4','center','Exo',206);
   }
   const specs=[
     ['mode','Режим',setup.creative?'Творческий':'Обычный'],
@@ -1005,22 +1049,36 @@ function raceMenu(){
   ];
   specs.forEach(([id,name,value],i)=>{
     const left=l+18+i*175;
-    btn(id,left,y+313,165,51,()=>{
+    btn(id,left,y+304,165,48,()=>{
       if(id==='mode')setup.creative=!setup.creative;
       else if(id==='mapArea')setup.area=nextArea(setup.area);
       else if(id==='difficulty')setup.level=(setup.level+1)%LEVELS.length;
       else setup.opponent=(setup.opponent+1)%3;
       lastView='';
     },id==='mode'&&setup.creative?GOLD:'');
-    label(name,left+10,y+339,14,DIM,'left','Exo',52);
-    if(id==='difficulty')diffLabel(setup.level,left+145,y+339,15,WHITE,'right',98);
-    else label(value,left+144,y+339,15.5,id==='mode'&&setup.creative?GOLD:id==='mapArea'?GOLD:WHITE,'right','Russo',92);
-    label('›',left+155,y+338,19,CYAN,'center');
+    label(name,left+10,y+328,14,DIM,'left','Exo',52);
+    if(id==='difficulty')diffLabel(setup.level,left+145,y+328,15,WHITE,'right',98);
+    else label(value,left+144,y+328,15.5,id==='mode'&&setup.creative?GOLD:id==='mapArea'?GOLD:WHITE,'right','Russo',92);
+    label('›',left+155,y+327,19,CYAN,'center');
   });
-  btn('back',l+18,y+379,221,53,()=>{modal=setup.back;lastView='';});
-  label('Назад',l+129,y+406,18,WHITE,'center');
-  btn('startSolo',l+251,y+379,457,53,()=>newGame(setup.level,[setup.race,setup.opponent],setup.area,Boolean(setup.creative)),setup.creative?GOLD:CYAN);
-  label(setup.creative?'Начать · Творческий режим':game.s.engaged&&!game.s.result?'Начать заново':'Начать бой',l+480,y+406,19,setup.creative?GOLD:CYAN,'center','Russo');
+  // Залежи в одной кучке (шаг 1000)
+  const stepOre=(idx,d)=>{setup.ore[idx]=clamp((setup.ore[idx]||DEFAULT_ORE[idx])+d,1000,50000);lastView='';};
+  const oreRowY=y+360;
+  for(let i=0;i<2;i++){
+    const ox=l+18+i*351,col=i?GOLD:CYAN;
+    plate(ox,oreRowY,339,44,'#081728','#36516a',6);
+    gem(i,ox+20,oreRowY+22,.92);
+    label(i?'Янтарь в кучке':'Кристаллы в кучке',ox+38,oreRowY+22,14.5,DIM,'left','Exo',134);
+    btn('oreDec'+i,ox+174,oreRowY+4,38,36,()=>stepOre(i,-1000),'',true);
+    label('−',ox+193,oreRowY+22,20,col,'center','Russo');
+    label(String(setup.ore[i]),ox+254,oreRowY+22,17,col,'center','Russo',76);
+    btn('oreInc'+i,ox+295,oreRowY+4,38,36,()=>stepOre(i,1000),'',true);
+    label('+',ox+314,oreRowY+22,20,col,'center','Russo');
+  }
+  btn('back',l+18,y+418,221,54,()=>{modal=setup.back;lastView='';});
+  label('Назад',l+129,y+445,18,WHITE,'center');
+  btn('startSolo',l+251,y+418,457,54,()=>newGame(setup.level,[setup.race,setup.opponent],setup.area,Boolean(setup.creative),setup.ore),setup.creative?GOLD:CYAN);
+  label(setup.creative?'Начать · Творческий режим':game.s.engaged&&!game.s.result?'Начать заново':'Начать бой',l+480,y+445,19,setup.creative?GOLD:CYAN,'center','Russo');
 }
 
 function openCreative(tab){
@@ -1153,19 +1211,19 @@ function creativeMenu(){
     btn('cPlaceTeam',l+402,y+298,142,34,()=>{cr.placeTeam=pTeam?0:1;lastView='';},pTeam?RED:CYAN,true);
     label('Кому: '+(pTeam?'Врагу':'Себе'),l+473,y+315,14.5,pTeam?RED:CYAN,'center','Exo',132);
     btn('cHealAll',l+550,y+298,166,34,()=>{
-      game.healAndChargeTeam(me);audio.play('ready');toast('Все ваши войска и здания заряжены на 100%',LIME);lastView='';
+      game.healAndChargeTeam(me);game.unlockAllSkills(me);audio.play('ready');toast('Войска заряжены и все умения открыты',LIME);lastView='';
     },LIME,true);
-    label('Зарядить и вылечить',l+633,y+315,14,LIME,'center','Exo',156);
+    label('Заряд + все скилы',l+633,y+315,14,LIME,'center','Exo',156);
 
-    const blds=['hq','factory','relay','tower','nova'];
+    const blds=['hq','factory','relay','tower','lab','nova'];
     blds.forEach((k,i)=>{
-      const bx=l+18+i*141,by=y+339;
-      btn('cstamp-'+k,bx,by,134,108,()=>{
+      const bx=l+18+i*117,by=y+339;
+      btn('cstamp-'+k,bx,by,111,108,()=>{
         closeModal();setMode('creativePlace',k);
-        toast('Касайтесь карты, чтобы мгновенно ставить «'+units[k].name+'»',GOLD);
+        toast('Касайтесь карты, чтобы мгновенно ставить «'+game.name(k,pTeam,pRace)+'»',GOLD);
       },k==='nova'?GOLD:CYAN);
-      iconSprite(k,bx+67,by+43,k==='hq'?62:54,pRace);
-      label(units[k].name,bx+67,by+86,16,k==='nova'?GOLD:WHITE,'center','Russo',124);
+      iconSprite(k,bx+55.5,by+43,k==='hq'?58:50,pRace);
+      label(game.name(k,pTeam,pRace),bx+55.5,by+86,14,k==='nova'?GOLD:WHITE,'center','Russo',104);
     });
     return;
   }
@@ -1338,18 +1396,48 @@ function buildMenu(){
   const choices=[
     ['hq','Новая база · +16 мест'],['factory','Выпуск отрядов'],
     ['relay',builder.race===1?'+8 мест · импульс':'+8 мест для отрядов'],['tower','Оборона базы'],
-    ['nova','Урон 900 по зданию, до 320 по отрядам. Броня защищает.']
+    ['lab','Открывает умения расы'],['nova','Удар 900/320 · запуск 150/50']
   ];
   choices.forEach(([kind,detail],i)=>{
     const a=units[kind],left=l+18+i%2*322,top=y+65+Math.floor(i/2)*102;
-    const width=i===4?632:310;
-    btn('act-'+kind,left,top,width,91,()=>startAction(builder,kind),i===4?GOLD:'');
-    iconSprite(kind,left+47,top+46,kind==='hq'?76:68,builder.race);
-    label(a.name,left+94,top+21,18,i===4?GOLD:WHITE,'left','Russo');
-    label(detail,left+94,top+46,15.5,DIM,'left','Exo',width-105);
+    const width=310;
+    btn('act-'+kind,left,top,width,91,()=>startAction(builder,kind),kind==='nova'?GOLD:kind==='lab'?CYAN:'');
+    iconSprite(kind,left+47,top+46,kind==='hq'?74:64,builder.race);
+    label(game.name(kind,me,builder.race),left+94,top+21,17.5,kind==='nova'?GOLD:kind==='lab'?CYAN:WHITE,'left','Russo',206);
+    label(detail,left+94,top+46,14.5,DIM,'left','Exo',206);
     showCost(a.cost,left+138,top+70,100);
     glyph('time',left+222,top+70,DIM,.75);
     label(a.time+' с',left+238,top+70,15,DIM);
+  });
+}
+function labMenu(){
+  const e=view()[0];
+  if(!e||e.kind!=='lab'){clearMode();return;}
+  const race=e.race,list=LAB_TECHS[race]||[];
+  const {l,y}=actionSheet(labName(race).toUpperCase()+'  /  УМЕНИЯ',474);
+  const rowH=list.length>5?63:75;
+  list.forEach((item,i)=>{
+    const left=l+17,top=y+64+i*(rowH+4);
+    const done=game.hasSkill(me,item.key,race);
+    const study=game.all.find(b=>b.team===me&&b.kind==='lab'&&b.hp>0&&b.study?.key==='sk_'+item.key)?.study;
+    const col=study?GOLD:done?LIME:CYAN;
+    btn('lab-'+item.key,left,top,676,rowH,()=>{
+      const err=issue('labResearch',[e],{key:item.key});
+      if(err)warn(err);
+      else{clearMode();toast('Изучение · '+item.name,CYAN);}
+    },study?GOLD:done?LIME:'');
+    glyph(item.key==='plunder'||item.key==='siphon'?'tech':item.key==='field'?'fix':item.key,left+30,top+rowH/2,col,1.0);
+    label(item.name,left+60,top+rowH*.34,17.5,done?LIME:WHITE,'left','Russo',210);
+    label(item.desc,left+60,top+rowH*.70,14,DIM,'left','Exo',360);
+    if(done||study){
+      label(study?'Осталось '+Math.ceil(study.remaining)+' с':'Изучено',left+644,top+rowH/2,17,col,'right','Russo');
+      if(study)fill(left+9,top+rowH-5,658*(1-study.remaining/study.total),3,GOLD);
+    }else{
+      c.save();c.translate(left+474,top+rowH/2);c.scale(1.12,1.12);showCost(item.cost,0,0,115);c.restore();
+      glyph('time',left+560,top+rowH/2,DIM,.85);
+      label(item.time+' с',left+576,top+rowH/2,15.5,WHITE);
+      label('›',left+648,top+rowH/2,24,CYAN,'center','Russo');
+    }
   });
 }
 
