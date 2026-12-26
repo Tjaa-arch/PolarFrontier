@@ -371,7 +371,7 @@ function miniMap(){
     poly([sx-3,sy,sx,sy-3,sx+3,sy,sx,sy+3],bonusColor[b.kind],'#060923',.7);
   }
   for(const b of game.all){
-    if(!game.visible(b)&&(b.kind!=='hq'||b.build||b.illusion))continue;
+    if(!game.visible(b)&&!(b.kind==='hq'&&!b.build&&!b.illusion&&game.baseKnown(b,me)))continue;
     const a=x+b.x*w/W,d=y+b.y*h/H;
     const color=b.team!==me?PAINT[b.team]:isBuilding(b)?'#76f6ff':'#adff9c';
     const isAlly=b.team!==me&&game.allied(b.team,me);
@@ -777,7 +777,7 @@ function bottomBar(){
 }
 function modalView(){
   if(modal==='level'){withPanelScale(734,554,raceMenu);return;}
-  if(modal==='creative'){withPanelScale(742,472,creativeMenu);return;}
+  if(modal==='creative'){withPanelScale(742,516,creativeMenu);return;}
   if(['lan','join','lobby','connecting','netMenu','leave'].includes(modal)){
     hits=[];zone('shade',0,0,sw,sh,null);fill(0,0,sw,sh,'#020c1ccc');
     withPanelScale(modal==='lobby'?732:596,modal==='lobby'?550:modal==='netMenu'?508:432,networkMenu);return;
@@ -928,7 +928,7 @@ function modalView(){
       action('returnSolo','Вернуться к одиночной игре',t+297,()=>lan.leave(),true);
       return;
     }
-    action('retry','Ещё бой',t+277,()=>newGame(game.s.level,game.s.races,game.s.area,Boolean(game.s.creative),game.s.oreCaps,game.s.startRes,game.spawnOf(0)),true);
+    action('retry','Ещё бой',t+277,()=>newGame(game.s.level,game.s.races,game.s.area,Boolean(game.s.creative),game.s.oreCaps,game.s.startRes,game.spawnOf(0),Boolean(game.s.spawnSeed)),true);
     action('new','Раса и сложность',t+337,()=>openModal('level'));
   }
   });
@@ -1218,8 +1218,8 @@ function repairMenu(){
   btn('repClose',l+w-132,footY,110,40,clearMode,'',true);
   label('Закрыть',l+w-77,footY+20,15,WHITE,'center','Exo',96);
 }
-const mapTitle=a=>MAPS[a].name+' ×'+a;
-const nextArea=a=>a===4?1:a*2;
+const mapTitle=a=>MAPS[a].name+' ×'+(a===8?12:a);
+const nextArea=a=>MAP_ORDER[(MAP_ORDER.indexOf(a)+1)%MAP_ORDER.length];
 function raceMenu(){
   const {x,y,l}=dialogPanel(726,546,'ВЫБЕРИТЕ РАСУ');
   if(!Array.isArray(setup.ore)||setup.ore.length!==2)setup.ore=DEFAULT_ORE.slice();
@@ -1227,7 +1227,7 @@ function raceMenu(){
   const selectedRace=setup.race;
   for(let i=0;i<3;i++){
     const r=RACES[i],left=l+18+i*234,mid=left+111,on=i===selectedRace;
-    btn('race'+i,left,y+59,222,235,()=>{setup.race=i;},on?CYAN:'');
+    btn('race'+i,left,y+59,222,235,()=>{setup.race=i;setup.mapMenu=false;},on?CYAN:'');
     if(on){
       brackets(mid,y+176,109,115,r.color,12,2);
       glyph('yes',left+199,y+81,r.color,.8);
@@ -1248,19 +1248,20 @@ function raceMenu(){
   specs.forEach(([id,name,value],i)=>{
     const left=l+18+i*175;
     btn(id,left,y+304,165,48,()=>{
+      if(id==='mapArea'){setup.mapMenu=!setup.mapMenu;lastView='';return;}
+      setup.mapMenu=false;
       if(id==='mode')setup.creative=!setup.creative;
-      else if(id==='mapArea')setup.area=nextArea(setup.area);
       else if(id==='difficulty')setup.level=(setup.level+1)%LEVELS.length;
       else setup.opponent=(setup.opponent+1)%3;
       lastView='';
-    },id==='mode'&&setup.creative?GOLD:'');
+    },id==='mapArea'&&setup.mapMenu?CYAN:id==='mode'&&setup.creative?GOLD:'');
     label(name,left+10,y+328,14,DIM,'left','Exo',52);
     if(id==='difficulty')diffLabel(setup.level,left+145,y+328,15,WHITE,'right',98);
-    else label(value,left+144,y+328,15.5,id==='mode'&&setup.creative?GOLD:id==='mapArea'?GOLD:WHITE,'right','Russo',92);
-    label('›',left+155,y+327,19,CYAN,'center');
+    else label(value,left+144,y+328,14.5,id==='mode'&&setup.creative?GOLD:id==='mapArea'?GOLD:WHITE,'right','Russo',96);
+    label(id==='mapArea'?'▴':'›',left+155,y+327,17,CYAN,'center');
   });
   // Залежи в одной кучке (шаг 1000)
-  const stepOre=(idx,d)=>{setup.ore[idx]=clamp((setup.ore[idx]||DEFAULT_ORE[idx])+d,1000,50000);lastView='';};
+  const stepOre=(idx,d)=>{setup.mapMenu=false;setup.ore[idx]=clamp((setup.ore[idx]||DEFAULT_ORE[idx])+d,1000,50000);lastView='';};
   const oreRowY=y+360;
   for(let i=0;i<2;i++){
     const ox=l+18+i*351,col=i?GOLD:CYAN;
@@ -1274,7 +1275,7 @@ function raceMenu(){
     label('+',ox+314,oreRowY+22,20,col,'center','Russo');
   }
   // Стартовые ресурсы (кристаллы шаг 100, янтарь шаг 50)
-  const stepStart=(idx,d)=>{setup.startRes[idx]=clamp((setup.startRes[idx]??DEFAULT_START[idx])+d,idx?0:100,20000);lastView='';};
+  const stepStart=(idx,d)=>{setup.mapMenu=false;setup.startRes[idx]=clamp((setup.startRes[idx]??DEFAULT_START[idx])+d,idx?0:100,20000);lastView='';};
   const stRowY=y+410;
   for(let i=0;i<2;i++){
     const ox=l+18+i*351,col=i?GOLD:CYAN,step=i?50:100;
@@ -1287,12 +1288,37 @@ function raceMenu(){
     btn('stInc'+i,ox+295,stRowY+4,38,36,()=>stepStart(i,step),'',true);
     label('+',ox+314,stRowY+22,20,col,'center','Russo');
   }
-  btn('back',l+18,y+468,164,54,()=>{modal=setup.back;lastView='';});
+  const posMode=setup.randomBases?2:(setup.spawn?1:0);
+  const posLabel=posMode===2?'🎲 Случ.':spawnLabel(2,posMode);
+  btn('back',l+18,y+468,164,54,()=>{setup.mapMenu=false;modal=setup.back;lastView='';});
   label('Назад',l+100,y+495,17.5,WHITE,'center');
-  btn('soloPos',l+192,y+468,176,54,()=>{setup.spawn=setup.spawn?0:1;lastView='';},CYAN);
-  label('Поз.: '+spawnLabel(2,setup.spawn?1:0),l+280,y+495,16,CYAN,'center','Russo',164);
-  btn('startSolo',l+378,y+468,330,54,()=>newGame(setup.level,[setup.race,setup.opponent],setup.area,Boolean(setup.creative),setup.ore,setup.startRes,setup.spawn?1:0),setup.creative?GOLD:CYAN);
+  btn('soloPos',l+192,y+468,176,54,()=>{
+    setup.mapMenu=false;
+    const next=(posMode+1)%3;
+    setup.randomBases=next===2;
+    setup.spawn=next===1?1:0;
+    lastView='';
+  },posMode===2?GOLD:CYAN);
+  label('Базы: '+posLabel,l+280,y+495,15.5,posMode===2?GOLD:CYAN,'center','Russo',164);
+  btn('startSolo',l+378,y+468,330,54,()=>{
+    setup.mapMenu=false;
+    newGame(setup.level,[setup.race,setup.opponent],setup.area,Boolean(setup.creative),setup.ore,setup.startRes,setup.spawn?1:0,Boolean(setup.randomBases));
+  },setup.creative?GOLD:CYAN);
   label(setup.creative?'Начать · Творческий':game.s.engaged&&!game.s.result?'Начать заново':'Начать бой',l+543,y+495,18.5,setup.creative?GOLD:CYAN,'center','Russo',316);
+  // Выпадающий вверх список выбора карты
+  if(setup.mapMenu){
+    const mw=192,itemH=36,mh=MAP_ORDER.length*itemH+12;
+    const mx=l+18+3*175+165-mw,my=y+300-mh;
+    plate(mx-2,my-2,mw+4,mh+4,'#030a14','#3c5a74',9,2);
+    plate(mx,my,mw,mh,'#0a1d32f8',CYAN,7,1.4);
+    MAP_ORDER.forEach((a,idx)=>{
+      const iy=my+6+idx*itemH,on=setup.area===a;
+      btn('pickSoloMap-'+a,mx+6,iy,mw-12,itemH-4,()=>{
+        setup.area=a;setup.mapMenu=false;lastView='';
+      },on?GOLD:CYAN,true);
+      label(mapTitle(a),mx+mw/2,iy+(itemH-4)/2,14.5,on?GOLD:WHITE,'center','Russo',mw-20);
+    });
+  }
 }
 
 function openCreative(tab){
@@ -1348,7 +1374,7 @@ function creativeAbilityDesc(kind,race){
 function creativeMenu(){
   game.enableCreative();
   const cr=game.s.creative;
-  const {x,y,l}=dialogPanel(734,464,'ТВОРЧЕСКИЙ РЕЖИМ');
+  const {x,y,l}=dialogPanel(734,508,'ТВОРЧЕСКИЙ РЕЖИМ');
   btn('closeCreative',l+669,y+10,48,38,closeModal);
   glyph('close',l+693,y+29);
   for(let i=0;i<2;i++){
@@ -1410,28 +1436,31 @@ function creativeMenu(){
       ['pauseAI',cr.pauseAI?'ИИ врага: НА ПАУЗЕ':'ИИ врага: АКТИВЕН',!cr.pauseAI,()=>cr.pauseAI=!cr.pauseAI]
     ];
     toggles.forEach(([id,txt,on,fn],i)=>{
-      const tx=l+18+(i%2)*354,ty=y+205+Math.floor(i/2)*45;
-      btn('ctog-'+id,tx,ty,344,39,()=>{fn();lastView='';save();},on?LIME:'',true);
-      label(txt,tx+14,ty+20,15,WHITE,'left','Exo',255);
-      label(id==='pauseAI'?(cr.pauseAI?'ПАУЗА':'ИГРАЕТ'):(on?'ВКЛ':'ВЫКЛ'),tx+330,ty+20,15,on?LIME:GOLD,'right','Russo',72);
+      const tx=l+18+(i%2)*354,ty=y+205+Math.floor(i/2)*44;
+      btn('ctog-'+id,tx,ty,344,38,()=>{fn();lastView='';save();},on?LIME:'',true);
+      label(txt,tx+14,ty+19,15,WHITE,'left','Exo',255);
+      label(id==='pauseAI'?(cr.pauseAI?'ПАУЗА':'ИГРАЕТ'):(on?'ВКЛ':'ВЫКЛ'),tx+330,ty+19,15,on?LIME:GOLD,'right','Russo',72);
     });
+    btn('ctog-revealBase',l+18,y+294,698,38,()=>{cr.revealEnemyBase=!cr.revealEnemyBase;lastView='';save();},cr.revealEnemyBase?CYAN:'',true);
+    label('Видеть базу врага на карте и мини-карте (как в старой версии)',l+32,y+313,15,WHITE,'left','Exo',560);
+    label(cr.revealEnemyBase?'ВКЛ':'ВЫКЛ',l+700,y+313,15,cr.revealEnemyBase?CYAN:GOLD,'right','Russo',72);
     const pTeam=cr.placeTeam||0;
     const pRace=validRace(cr.placeRace)?cr.placeRace:game.s.races[pTeam];
-    label('МОМЕНТАЛЬНО ПОСТАВИТЬ:',l+20,y+315,15,GOLD,'left','Russo',225);
-    btn('cPlaceRace',l+246,y+298,150,34,()=>{
+    label('МОМЕНТАЛЬНО ПОСТАВИТЬ:',l+20,y+357,15,GOLD,'left','Russo',225);
+    btn('cPlaceRace',l+246,y+340,150,34,()=>{
       cr.placeRace=((validRace(cr.placeRace)?cr.placeRace:game.s.races[pTeam])+1)%3;lastView='';
     },'',true);
-    label('Раса: '+RACES[pRace].name,l+321,y+315,14.5,RACES[pRace].color,'center','Exo',140);
-    btn('cPlaceTeam',l+402,y+298,142,34,()=>{cr.placeTeam=pTeam?0:1;lastView='';},pTeam?RED:CYAN,true);
-    label('Кому: '+(pTeam?'Врагу':'Себе'),l+473,y+315,14.5,pTeam?RED:CYAN,'center','Exo',132);
-    btn('cHealAll',l+550,y+298,166,34,()=>{
+    label('Раса: '+RACES[pRace].name,l+321,y+357,14.5,RACES[pRace].color,'center','Exo',140);
+    btn('cPlaceTeam',l+402,y+340,142,34,()=>{cr.placeTeam=pTeam?0:1;lastView='';},pTeam?RED:CYAN,true);
+    label('Кому: '+(pTeam?'Врагу':'Себе'),l+473,y+357,14.5,pTeam?RED:CYAN,'center','Exo',132);
+    btn('cHealAll',l+550,y+340,166,34,()=>{
       game.healAndChargeTeam(me);game.unlockAllSkills(me);audio.play('ready');toast('Войска заряжены и все умения открыты',LIME);lastView='';
     },LIME,true);
-    label('Заряд + все скилы',l+633,y+315,14,LIME,'center','Exo',156);
+    label('Заряд + все скилы',l+633,y+357,14,LIME,'center','Exo',156);
 
     const blds=['hq','factory','relay','tower','lab','nova'];
     blds.forEach((k,i)=>{
-      const bx=l+18+i*117,by=y+339;
+      const bx=l+18+i*117,by=y+381;
       btn('cstamp-'+k,bx,by,111,108,()=>{
         closeModal();setMode('creativePlace',k);
         toast('Касайтесь карты, чтобы мгновенно ставить «'+game.name(k,pTeam,pRace)+'»',GOLD);

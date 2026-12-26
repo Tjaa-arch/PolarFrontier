@@ -1,8 +1,9 @@
 'use strict';
 // Simulation coordinates are pixels of the ground plane. Its vertical axis is foreshortened.
 const YS=.72, CELL=16;
-const MAPS={1:{name:'Рубеж',w:1600,h:960},2:{name:'Пролив',w:2400,h:1280},4:{name:'Разлом',w:3200,h:1920}};
-const validArea=a=>a===1||a===2||a===4;
+const MAPS={1:{name:'Рубеж',w:1600,h:960},2:{name:'Пролив',w:2400,h:1280},4:{name:'Разлом',w:3200,h:1920},8:{name:'Континент',w:5600,h:3360}};
+const MAP_ORDER=[1,2,4,8];
+const validArea=a=>a===1||a===2||a===4||a===8;
 let W=1600,H=960,NX=W/CELL,NY=H/CELL,area=1;
 const sq=n=>n*n, clamp=(v,min,max)=>Math.max(min,Math.min(v,max));
 const dist=(a,b)=>Math.hypot(a.x-b.x,(a.y-b.y)/YS);
@@ -278,7 +279,7 @@ const catalog=(k,race)=>k==='hq'?['drone']:k==='factory'?
   ['scout','tank','wing','spy','cruiser','healer']:k==='cruiser'&&race===1?['escort']:[];
 const tripleRocks=[[800,554,98,65],[516,411,76,59],[1084,411,76,59],[800,860,100,64],
   [232,292,123,70],[1368,292,123,70],[111,520,68,57],[1489,520,68,57],[505,98,65,74],[1095,98,65,74]];
-let mapSize=0, me=0;
+let mapSize=0, mapSeed=0, me=0;
 function spawnLabel(count,spot){
   const n=count===4?4:count===3?3:2;
   if(n===2)return spot===1?'↗ СВ':'↙ ЮЗ';
@@ -308,9 +309,17 @@ function spawnOf(t){
   const n=rawBasePos?rawBasePos.length:2;
   return Array.isArray(sp)&&Number.isInteger(sp[t])&&sp[t]>=0&&sp[t]<n?sp[t]:t;
 }
+function baseAxes(s){
+  if(mapSeed>0&&rawBasePos&&rawBasePos[s]){
+    return {sx:rawBasePos[s].x>W/2?-1:1, sy:rawBasePos[s].y>H/2?-1:1};
+  }
+  return {
+    sx:(s===1||s===3)?-1:1,
+    sy:mapSize===3?(s===2?-1:1):(s===1||s===2)?-1:1
+  };
+}
 function rawBasePoint(s,x,y){
-  const sx=(s===1||s===3)?-1:1;
-  const sy=mapSize===3?(s===2?-1:1):(s===1||s===2)?-1:1;
+  const {sx,sy}=baseAxes(s);
   return point(rawBasePos[s].x+(x-280)*sx,rawBasePos[s].y+(y-690)*sy);
 }
 function basePoint(t,x,y,spot=spawnOf(t)){
@@ -318,23 +327,21 @@ function basePoint(t,x,y,spot=spawnOf(t)){
 }
 const deposits3=[[500,633,1],[1100,633,1],[800,419,1],[650,518,0],[950,518,0],
   [777,680,0],[815,698,0],[280,421,0],[1320,421,0],[600,220,0],[1000,220,0]];
-function depositCount(n,a){
-  configureMap(n,a);
+function depositCount(n,a,seed=0){
+  configureMap(n,a,seed);
   return ore.length;
 }
-function configureMap(n,scale=1){
+function configureMap(n,scale=1,seed=0){
   const size=n===4?4:n===3?3:2;
   if(!validArea(scale))scale=1;
-  if(size===mapSize&&scale===area)return;
-  mapSize=size;area=scale;
+  const normSeed=Number.isInteger(seed)&&seed>0?(seed>>>0):0;
+  if(size===mapSize&&scale===area&&normSeed===mapSeed)return;
+  mapSize=size;area=scale;mapSeed=normSeed;
   W=MAPS[area].w;H=MAPS[area].h; NX=W/CELL;NY=H/CELL;
   points=Array.from({length:NX*NY},(_,i)=>center(i));
   const trio=size===3, quad=size===4;
-  const qx=scale===1?580:scale===2?860:830, qy=200;
-  rawBasePos=trio?[point(280,H-210),point(W-280,H-210),point(W/2,198)]:
-    quad?[point(280,H-270),point(W-280,270),point(qx,qy),point(W-qx,H-qy)]:
-    [point(280,H-270),point(W-280,270)];
-  basePos=rawBasePos.slice();
+  const k8=area===8?1.75:1;
+  const qx=scale===1?580:scale===2?860:Math.round(830*k8), qy=Math.round(200*k8);
   const reflect=({x,y})=>point(W-x,trio?y:H-y);
   rocks=[];lakes=[];ore=[];extraBonuses=[];
   const pair=(x,y,rx,ry,kind)=>{
@@ -374,29 +381,90 @@ function configureMap(n,scale=1){
       pair(152,669,68,94,'water');
     }
   }else{
-    pair(240,H-537,126,64);pair(665,H-127,150,77);pair(997,H-642,135,74);
-    pair(1160,H-286,104,74);pair(415,662,127,63);pair(877,381,101,73);
-    pair(1424,765,74,65);pair(226,219,105,63);pair(702,907,135,66);
-    pair(515,H-503,129,74,'water');pair(629,H-538,104,55,'water');
-    pair(734,H-569,69,49,'water');
-    pair(865,H-336,105,65,'lava');pair(918,H-290,96,47,'lava');
-    pair(1195,562,130,111,'water');pair(1299,626,86,62,'water');
-    pair(151,876,81,135,'lava');pair(180,1009,65,88,'lava');
-    pair(462,364,159,89,'water');pair(603,412,107,53,'water');
-    pair(953,854,122,79,'lava');pair(1054,891,96,55,'lava');
+    const S=v=>Math.round(v*k8);
+    pair(S(240),H-S(537),S(126),S(64));pair(S(665),H-S(127),S(150),S(77));pair(S(997),H-S(642),S(135),S(74));
+    pair(S(1160),H-S(286),S(104),S(74));pair(S(415),S(662),S(127),S(63));pair(S(877),S(381),S(101),S(73));
+    pair(S(1424),S(765),S(74),S(65));pair(S(226),S(219),S(105),S(63));pair(S(702),S(907),S(135),S(66));
+    pair(S(515),H-S(503),S(129),S(74),'water');pair(S(629),H-S(538),S(104),S(55),'water');
+    pair(S(734),H-S(569),S(69),S(49),'water');
+    pair(S(865),H-S(336),S(105),S(65),'lava');pair(S(918),H-S(290),S(96),S(47),'lava');
+    pair(S(1195),S(562),S(130),S(111),'water');pair(S(1299),S(626),S(86),S(62),'water');
+    pair(S(151),S(876),S(81),S(135),'lava');pair(S(180),S(1009),S(65),S(88),'lava');
+    pair(S(462),S(364),S(159),S(89),'water');pair(S(603),S(412),S(107),S(53),'water');
+    pair(S(953),S(854),S(122),S(79),'lava');pair(S(1054),S(891),S(96),S(55),'lava');
     if(trio){
-      pair(1250,1293,157,102,'water');pair(1353,1391,105,73,'water');
-      pair(1408,1692,100,71,'lava');pair(1490,1727,74,41,'lava');
-      rocks.push([1600,1050,122,68],[1600,489,97,69],[1600,1540,75,52]);
+      pair(S(1250),S(1293),S(157),S(102),'water');pair(S(1353),S(1391),S(105),S(73),'water');
+      pair(S(1408),S(1692),S(100),S(71),'lava');pair(S(1490),S(1727),S(74),S(41),'lava');
+      rocks.push([S(1600),S(1050),S(122),S(68)],[S(1600),S(489),S(97),S(69)],[S(1600),S(1540),S(75),S(52)]);
     }else{
-      pair(1586,382,117,161,'lava');pair(1518,524,83,82,'lava');
-      pair(1080,130,124,59);
-      lakes.push({x:1600,y:960,rx:167,ry:90,kind:'water'});
+      pair(S(1586),S(382),S(117),S(161),'lava');pair(S(1518),S(524),S(83),S(82),'lava');
+      pair(S(1080),S(130),S(124),S(59));
+      lakes.push({x:S(1600),y:S(960),rx:S(167),ry:S(90),kind:'water'});
     }
   }
+  const defaultRaw=trio?[point(Math.round(280*k8),H-Math.round(210*k8)),point(W-Math.round(280*k8),H-Math.round(210*k8)),point(W/2,Math.round(198*k8))]:
+    quad?[point(Math.round(280*k8),H-Math.round(270*k8)),point(W-Math.round(280*k8),Math.round(270*k8)),point(qx,qy),point(W-qx,H-qy)]:
+    [point(Math.round(280*k8),H-Math.round(270*k8)),point(W-Math.round(280*k8),Math.round(270*k8))];
+  if(normSeed>0){
+    // По-настоящему случайное несимметричное расположение баз (разные расстояния между базами).
+    let st=normSeed;
+    const rnd=()=>{st=(st+0x6D2B79F5)>>>0;let x=Math.imul(st^(st>>>15),st|1);x^=x+Math.imul(x^(x>>>7),x|61);return ((x^(x>>>14))>>>0)/4294967296;};
+    const picked=[];
+    const minGapBase=Math.min(540,Math.round(W*.25));
+    const marginX=215,marginY=195;
+    for(let idx=0;idx<size;idx++){
+      let chosen=null;
+      for(const gapScale of [1,.82,.65]){
+        const minGap=minGapBase*gapScale;
+        for(let tries=0;tries<260;tries++){
+          const cand=point(Math.round(marginX+rnd()*(W-2*marginX)),Math.round(marginY+rnd()*(H-2*marginY)));
+          if(blocked(cand.x,cand.y,98)||lakeAt(cand.x,cand.y,115))continue;
+          if(picked.some(o=>dist(o,cand)<minGap))continue;
+          chosen=cand;break;
+        }
+        if(chosen)break;
+      }
+      picked.push(chosen||defaultRaw[idx]);
+    }
+    rawBasePos=picked;
+  }else{
+    rawBasePos=defaultRaw;
+  }
+  basePos=rawBasePos.slice();
+  const safeOre=(p,centerP)=>{
+    if(!blocked(p.x,p.y,22)&&!lakeAt(p.x,p.y,26)&&rawBasePos.every(bp=>dist(bp,p)>82)&&ore.every(q=>dist(q,p)>30))return p;
+    for(const rad of [105,135,165,195])for(let j=0;j<16;j++){
+      const a=j*TAU/16,cand=point(Math.round(centerP.x+rad*Math.cos(a)),Math.round(centerP.y+rad*YS*Math.sin(a)));
+      if(!blocked(cand.x,cand.y,22)&&!lakeAt(cand.x,cand.y,26)&&rawBasePos.every(bp=>dist(bp,cand)>82)&&ore.every(q=>dist(q,cand)>30))return cand;
+    }
+    return point(clamp(p.x,88,W-88),clamp(p.y,88,H-88));
+  };
   // Preserve the previous index order for saved gathering orders.
   const addOre=(p,type)=>ore.push({...p,type,i:ore.length});
-  if(area===1){
+  if(normSeed>0){
+    // Для случайных баз сначала добавляем ровно по 4 стартовых залежи на каждую базу (0..3, 4..7, ...).
+    for(let t=0;t<size;t++)for(const [x,y,type] of fields.slice(0,4))addOre(safeOre(rawBasePoint(t,x,y),rawBasePos[t]),type);
+    const neutralCount=area===1?10:area===2?16:area===4?24:40;
+    let st2=(normSeed^0x9E3779B9)>>>0;
+    const rnd2=()=>{st2=(st2+0x6D2B79F5)>>>0;let x=Math.imul(st2^(st2>>>15),st2|1);x^=x+Math.imul(x^(x>>>7),x|61);return ((x^(x>>>14))>>>0)/4294967296;};
+    for(let c=0;c<neutralCount;c++){
+      for(let tries=0;tries<80;tries++){
+        const p=point(Math.round(130+rnd2()*(W-260)),Math.round(120+rnd2()*(H-240)));
+        if(blocked(p.x,p.y,30)||lakeAt(p.x,p.y,36))continue;
+        if(rawBasePos.some(bp=>dist(bp,p)<210)||ore.some(q=>dist(q,p)<48))continue;
+        addOre(p,c%3===0?1:0);break;
+      }
+    }
+    const bonusCount=area===1?6:area===2?10:area===4?14:20;
+    for(let c=0;c<bonusCount;c++){
+      for(let tries=0;tries<80;tries++){
+        const p=point(Math.round(150+rnd2()*(W-300)),Math.round(140+rnd2()*(H-280)));
+        if(blocked(p.x,p.y,38)||lakeAt(p.x,p.y,45))continue;
+        if(rawBasePos.some(bp=>dist(bp,p)<220)||ore.some(q=>dist(q,p)<64)||extraBonuses.some(q=>dist(q,p)<180))continue;
+        extraBonuses.push({...p,kind:Object.keys(buffs)[c%4]});break;
+      }
+    }
+  }else if(area===1){
     if(trio){
       for(let t=0;t<3;t++)for(const [x,y,type] of fields.slice(0,4))addOre(rawBasePoint(t,x,y),type);
       for(const [x,y,type] of deposits3)addOre(point(x,y),type);
@@ -424,14 +492,14 @@ function configureMap(n,scale=1){
       throw Error('No free deposit site');
     };
     if(trio){
-      for(let t=0;t<3;t++)for(const [x,y,type] of fields.slice(0,4))addOre(rawBasePoint(t,x,y),type);
-      addOre(point(W/2,area===2?626:849),1);
+      for(let t=0;t<3;t++)for(const [x,y,type] of fields.slice(0,4))addOre(safeOre(rawBasePoint(t,x,y),rawBasePos[t]),type);
+      addOre(point(W/2,area===2?626:Math.round(849*k8)),1);
       for(const [x,y,type] of [[.27,.52,1],[.39,.26,0],[.4,.77,0],[.1,.45,0],[.21,.15,0]]){
         const p=findSite(W*x,H*y,38,66);
         addOre(p,type);addOre(reflect(p),type);
       }
     }else if(quad){
-      for(let t=0;t<4;t++)for(const [x,y,type] of fields.slice(0,4))addOre(rawBasePoint(t,x,y),type);
+      for(let t=0;t<4;t++)for(const [x,y,type] of fields.slice(0,4))addOre(safeOre(rawBasePoint(t,x,y),rawBasePos[t]),type);
       const midPairs=[];
       for(const [x,y,type] of fields.slice(4)){
         const p=findSite(x*W/1600,y*H/960,31,38);
@@ -439,11 +507,13 @@ function configureMap(n,scale=1){
       }
       for(const [rp,type] of midPairs)addOre(rp,type);
     }else{
-      for(const [x,y,type] of fields.slice(0,4))addOre(rawBasePoint(0,x,y),type);
+      for(const [x,y,type] of fields.slice(0,4))addOre(safeOre(rawBasePoint(0,x,y),rawBasePos[0]),type);
       for(const [x,y,type] of fields.slice(4))addOre(findSite(x*W/1600,y*H/960,33,38),type);
       for(const o of ore.slice())addOre(reflect(o),o.type);
     }
-    const seeds=area===2?[[.295,.79],[.422,.47]]:[[.225,.808],[.36,.822],[.194,.535],[.35,.485],[.13,.28],[.38,.146]];
+    const seeds=area===2?[[.295,.79],[.422,.47]]:
+      area===8?[[.16,.84],[.28,.78],[.41,.82],[.18,.56],[.33,.50],[.45,.42],[.14,.28],[.29,.20],[.42,.15],[.24,.66]]:
+      [[.225,.808],[.36,.822],[.194,.535],[.35,.485],[.13,.28],[.38,.146]];
     for(const [ax,ay] of seeds){
       const p=findSite(W*ax,H*ay,84,125);
       for(const [dx,dy,type] of [[-38,-10,0],[0,15,0],[45,-7,1]]){
@@ -465,6 +535,7 @@ function makeCreative(){
     freeBuild:true,
     instantProd:false,
     pauseAI:false,
+    revealEnemyBase:false,
     applyAll:false,
     placeRace:-1,
     placeTeam:0,
@@ -483,8 +554,9 @@ function baseAbilityCD(kind,race=0){
 }
 const STEP=1/25;
 class Match {
-  constructor(level=1, data, players=0, races=[],fieldArea=1,creative=false,botLevels=null,oreCaps=DEFAULT_ORE,startRes=null,allies=null,spawns=null){
-    configureMap(data?data.players:players,data?data.area:fieldArea);
+  constructor(level=1, data, players=0, races=[],fieldArea=1,creative=false,botLevels=null,oreCaps=DEFAULT_ORE,startRes=null,allies=null,spawns=null,spawnSeed=0){
+    const seedVal=data?(Number.isInteger(data.spawnSeed)&&data.spawnSeed>0?data.spawnSeed:0):(Number.isInteger(spawnSeed)&&spawnSeed>0?spawnSeed:0);
+    configureMap(data?data.players:players,data?data.area:fieldArea,seedVal);
     const baseC=Array.isArray(startRes)&&Number.isFinite(Number(startRes[0]))?clamp(Math.round(Number(startRes[0])),0,99999):(creative?5000:DEFAULT_START[0]);
     const baseA=Array.isArray(startRes)&&Number.isFinite(Number(startRes[1]))?clamp(Math.round(Number(startRes[1])),0,99999):(creative?1500:DEFAULT_START[1]);
     const botStock=lv=>[Math.round(baseC*[.45,1,1.21,1.5][lv]),Math.round(baseA*[.58,1,1.32,1.74][lv])];
@@ -502,6 +574,8 @@ class Match {
       delete this.s.creative;
     }
     this.s.area=area;
+    this.s.spawnSeed=seedVal;
+    if(!this.s.foundBases||typeof this.s.foundBases!=='object')this.s.foundBases={};
     const capC=clamp(Math.round((Number(oreCaps?.[0])||DEFAULT_ORE[0])/1000)*1000,1000,50000);
     const capA=clamp(Math.round((Number(oreCaps?.[1])||DEFAULT_ORE[1])/1000)*1000,1000,50000);
     if(!Array.isArray(this.s.oreCaps)||this.s.oreCaps.length!==2)this.s.oreCaps=[capC,capA];
@@ -583,7 +657,7 @@ class Match {
         make('tank',411,735); make('wing',487,630);
         [[202,647],[210,617],[192,690],[224,736]].forEach(([x,y],i)=>{
           const d=make('drone',x,y,i===3?3:4);
-          this.gather(d,i+sp*(mapSize>=3?4:fields.length));
+          this.gather(d,i+sp*(seedVal>0||mapSize>=3?4:fields.length));
         });
       }
     }
@@ -696,6 +770,31 @@ class Match {
   }
   hostile(a,b){
     return !this.allied(a,b);
+  }
+  baseKnown(hq,t=me){
+    if(!hq||hq.hp<=0)return false;
+    if(this.allied(hq.team,t))return true;
+    if(this.isCreativeOwner(t)&&this.s.creative?.revealEnemyBase)return true;
+    if(this.visible(hq,t))return true;
+    const list=this.s.foundBases?.[this.allyOf(t)];
+    return Array.isArray(list)&&list.includes(hq.id);
+  }
+  discoverBases(){
+    if(!this.s.foundBases||typeof this.s.foundBases!=='object')this.s.foundBases={};
+    const count=this.s.players||2;
+    for(const hq of this.buildings){
+      if(hq.kind!=='hq'||hq.build||hq.illusion||hq.hp<=0)continue;
+      for(let t=0;t<count;t++){
+        if(this.allied(hq.team,t)||this.s.removed?.includes(t))continue;
+        const ak=this.allyOf(t);
+        const list=this.s.foundBases[ak]||(this.s.foundBases[ak]=[]);
+        if(list.includes(hq.id))continue;
+        if(this.visible(hq,t)){
+          list.push(hq.id);
+          for(let m=0;m<count;m++)if(this.allyOf(m)===ak)this.notify('Обнаружен штаб врага!','ready',m);
+        }
+      }
+    }
   }
   isEngaged(e){
     if(!e||isBuilding(e)||e.hp<=0||!e.target)return false;
@@ -1804,10 +1903,9 @@ class Match {
     b.prod=instant?a.time:b.prod+dt;
     if(b.prod+1e-7<a.time)return;
     const sp=this.spawnOf(b.team);
-    const sign=(sp===1||sp===3)?-1:1;
-    const dy=mapSize===3?(sp===2?-1:1):(sp===1||sp===2)?-1:1;
+    const {sx:sign,sy:dy}=baseAxes(sp);
     const start=k==='escort'?b:this.nav.free({x:b.x+sign*(b.kind==='hq'?-60:19),y:b.y+dy*43});
-    const e=this.spawn(k,b.team,start,(sp===1||sp===3)?4:0,b.race);
+    const e=this.spawn(k,b.team,start,sign<0?4:0,b.race);
     b.prod=0; b.queue.shift(); if(b.freeQ)b.freeQ.shift();
     if(k==='escort'){e.parent=b.id;return;}
     if(!e.team||this.s.players)this.notify(this.name(k,e.team,b.race)+' готов','ready',e.team);
@@ -2497,9 +2595,8 @@ class Match {
       const scout=this.get(brain.scout);
       if(scout&&scout.team===bt){
         if(danger||seen.some(u=>!this.allied(u.team,bt)&&dist(scout,u)<205)||!scout.goal||t>brain.turn){
-          const sp=this.spawnOf(bt);
-          const sx=(sp===1||sp===3)?-128:128;
-          const sy=(mapSize===3?(sp===2?-70:70):(sp===1||sp===2)?70:-70);
+          const {sx:ax,sy:ay}=baseAxes(this.spawnOf(bt));
+          const sx=ax*128, sy=-ay*70;
           this.set(scout,'move',point(clamp(home.x+sx,35,W-35),clamp(home.y+sy,35,H-35)));
           delete brain.scout;
         }
@@ -2573,6 +2670,7 @@ class Match {
     this.alarm=Math.max(0,this.alarm-dt);
     this.s.time+=dt;
     this.installGuards(dt);
+    this.discoverBases();
     this.resolveStrikes();
     if(this.s.result){this.removeDead();return;}
     if((!this.s.players||this.s.bots)&&!this.s.creative?.pauseAI)this.think();

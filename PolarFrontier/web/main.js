@@ -99,14 +99,15 @@ function openModal(which){
   if(which==='level'){
     setup={race:game.s.races[0],opponent:game.s.races[1],level:game.s.level,area:game.s.area,
       ore:(game.s.oreCaps||DEFAULT_ORE).slice(),startRes:(game.s.startRes||DEFAULT_START).slice(),
-      spawn:game.spawnOf(0),creative:Boolean(game.s.creative),back:previous};
+      spawn:game.spawnOf(0),randomBases:Boolean(game.s.spawnSeed),mapMenu:false,creative:Boolean(game.s.creative),back:previous};
   }
   clearMode();banner=null;lastView='';save();
 }
 function closeModal(){modal='';creativePad=null;lastView='';lastTick=performance.now();carry=0;}
-function newGame(lvl,races=game.s.races,fieldArea=game.s.area,creative=false,oreCaps=game.s.oreCaps||DEFAULT_ORE,startRes=game.s.startRes||DEFAULT_START,spawn0=0){
+function newGame(lvl,races=game.s.races,fieldArea=game.s.area,creative=false,oreCaps=game.s.oreCaps||DEFAULT_ORE,startRes=game.s.startRes||DEFAULT_START,spawn0=0,randomBases=false){
   const spawns=spawn0===1?[1,0]:[0,1];
-  game=new Match(lvl,null,0,races,fieldArea,creative,null,oreCaps,startRes,null,spawns);lan.target=-1;
+  const spawnSeed=randomBases?(((Date.now()^Math.floor(Math.random()*0x7fffffff))>>>0)||1):0;
+  game=new Match(lvl,null,0,races,fieldArea,creative,null,oreCaps,startRes,null,spawns,spawnSeed);lan.target=-1;
   cameraStart(); speed=1;
   banner=null;transition=0;
   closeModal();
@@ -369,7 +370,7 @@ function fieldTap(p){
   if(group.some(u=>!isBuilding(u))){
     const engaged=group.filter(u=>game.isEngaged(u));
     const allEngaged=engaged.length>0&&engaged.length===group.length;
-    const base=hasArmed&&!allEngaged&&enemyBases().find(hq=>dist(at,hq)<56);
+    const base=hasArmed&&!allEngaged&&knownEnemyBases().find(hq=>dist(at,hq)<56);
     let nearEnemy=null;
     if(hasArmed&&!allEngaged){
       const cand=game.all.find(q=>!game.allied(q.team,me)&&q.hp>0&&game.visible(q)&&dist(at,q)<=units[q.kind].r+34);

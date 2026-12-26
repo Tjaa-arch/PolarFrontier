@@ -28,7 +28,7 @@ window.__pfSetCutout=function(l,t,r,b){
 function constrain(){
   const visH=Math.max(120,sh-154);
   const normal=Math.min(sw/585,sh/355);
-  cam.zoom=clamp(cam.zoom,Math.max(.4,sw/W/normal,visH/H/normal),2.8);
+  cam.zoom=clamp(cam.zoom,Math.max(area>=8?.20:.4,sw/W/normal,visH/H/normal),2.8);
   z=normal*cam.zoom;
   const hx=sw/2/z;
   const minY=((sh-51)/2-52)/z;
@@ -60,7 +60,7 @@ const imageSource=(k,ext)=>typeof embeddedImages==='undefined'?'art/'+k+'.'+ext:
 let zoneName='',zoneImage,zoneReady;
 const overview=document.createElement('canvas');
 function terrainImage(){
-  const k='zone'+(mapSize===3?3:2)+'x'+area;
+  const k='zone'+(mapSize===3?3:2)+'x'+(area===8?4:area);
   if(zoneName!==k){
     zoneName=k;
     const im=zoneImage=new Image();
@@ -1140,7 +1140,7 @@ function paintWorld(){
   }
   for(const pos of enemyBases()){
     const t=pos.team,col=PAINT[t];
-    if(game.visible(pos)||!inView(pos))continue;
+    if(!game.baseKnown(pos,me)||game.visible(pos)||!inView(pos))continue;
     const {x,y}=pos;
     brackets(x,y,24,20,col,9,2);oval(x,y,12,12,null,col,2);
     line(x-18,y,x+18,y,col);line(x,y-18,x,y+18,col);
