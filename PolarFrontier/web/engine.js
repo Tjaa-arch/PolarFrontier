@@ -111,7 +111,7 @@ function lakeAt(x,y,pad=0,kind){
 }
 const point=(x,y)=>({x,y});
 const center=n=>point((n%NX+.5)*CELL, (Math.floor(n/NX)+.5)*CELL);
-let points,rocks,ore,terrainMask,basePos,lakes,extraBonuses;
+let points,rocks,ore,terrainMask,basePos,rawBasePos,lakes,extraBonuses;
 const gridIndex=p=>clamp(Math.floor(p.x/CELL),0,NX-1)+NX*clamp(Math.floor(p.y/CELL),0,NY-1);
 const heading=(a,b)=>(Math.round(Math.atan2((b.y-a.y)/YS,b.x-a.x)*4/Math.PI)+8)%8;
 
@@ -279,10 +279,42 @@ const catalog=(k,race)=>k==='hq'?['drone']:k==='factory'?
 const tripleRocks=[[800,554,98,65],[516,411,76,59],[1084,411,76,59],[800,860,100,64],
   [232,292,123,70],[1368,292,123,70],[111,520,68,57],[1489,520,68,57],[505,98,65,74],[1095,98,65,74]];
 let mapSize=0, me=0;
-function basePoint(t,x,y){
-  const sx=(t===1||t===3)?-1:1;
-  const sy=mapSize===3?(t===2?-1:1):(t===1||t===2)?-1:1;
-  return point(basePos[t].x+(x-280)*sx,basePos[t].y+(y-690)*sy);
+function spawnLabel(count,spot){
+  const n=count===4?4:count===3?3:2;
+  if(n===2)return spot===1?'↗ СВ':'↙ ЮЗ';
+  if(n===3)return ['↙ ЮЗ','↘ ЮВ','↑ Север'][spot]||('Поз. '+(spot+1));
+  return ['↙ ЮЗ','↗ СВ','↖ СЗ','↘ ЮВ'][spot]||('Поз. '+(spot+1));
+}
+function normalizeSpawns(spawns,n){
+  const out=[],used=new Set();
+  for(let i=0;i<n;i++){
+    const v=Array.isArray(spawns)?spawns[i]:i;
+    if(Number.isInteger(v)&&v>=0&&v<n&&!used.has(v)){out.push(v);used.add(v);}
+    else out.push(-1);
+  }
+  for(let i=0;i<n;i++)if(out[i]<0){
+    for(let s=0;s<n;s++)if(!used.has(s)){out[i]=s;used.add(s);break;}
+  }
+  return out;
+}
+function syncBasePos(spawns){
+  if(!rawBasePos||!rawBasePos.length)return;
+  const n=rawBasePos.length;
+  const norm=normalizeSpawns(spawns,n);
+  basePos=norm.map(s=>rawBasePos[s]);
+}
+function spawnOf(t){
+  const sp=typeof game!=='undefined'&&game?.s?.spawns;
+  const n=rawBasePos?rawBasePos.length:2;
+  return Array.isArray(sp)&&Number.isInteger(sp[t])&&sp[t]>=0&&sp[t]<n?sp[t]:t;
+}
+function rawBasePoint(s,x,y){
+  const sx=(s===1||s===3)?-1:1;
+  const sy=mapSize===3?(s===2?-1:1):(s===1||s===2)?-1:1;
+  return point(rawBasePos[s].x+(x-280)*sx,rawBasePos[s].y+(y-690)*sy);
+}
+function basePoint(t,x,y,spot=spawnOf(t)){
+  return rawBasePoint(spot,x,y);
 }
 const deposits3=[[500,633,1],[1100,633,1],[800,419,1],[650,518,0],[950,518,0],
   [777,680,0],[815,698,0],[280,421,0],[1320,421,0],[600,220,0],[1000,220,0]];
@@ -299,9 +331,10 @@ function configureMap(n,scale=1){
   points=Array.from({length:NX*NY},(_,i)=>center(i));
   const trio=size===3, quad=size===4;
   const qx=scale===1?580:scale===2?860:830, qy=200;
-  basePos=trio?[point(280,H-210),point(W-280,H-210),point(W/2,198)]:
+  rawBasePos=trio?[point(280,H-210),point(W-280,H-210),point(W/2,198)]:
     quad?[point(280,H-270),point(W-280,270),point(qx,qy),point(W-qx,H-qy)]:
     [point(280,H-270),point(W-280,270)];
+  basePos=rawBasePos.slice();
   const reflect=({x,y})=>point(W-x,trio?y:H-y);
   rocks=[];lakes=[];ore=[];extraBonuses=[];
   const pair=(x,y,rx,ry,kind)=>{
@@ -365,14 +398,14 @@ function configureMap(n,scale=1){
   const addOre=(p,type)=>ore.push({...p,type,i:ore.length});
   if(area===1){
     if(trio){
-      for(let t=0;t<3;t++)for(const [x,y,type] of fields.slice(0,4))addOre(basePoint(t,x,y),type);
+      for(let t=0;t<3;t++)for(const [x,y,type] of fields.slice(0,4))addOre(rawBasePoint(t,x,y),type);
       for(const [x,y,type] of deposits3)addOre(point(x,y),type);
     }else if(quad){
-      for(let t=0;t<4;t++)for(const [x,y,type] of fields.slice(0,4))addOre(basePoint(t,x,y),type);
+      for(let t=0;t<4;t++)for(const [x,y,type] of fields.slice(0,4))addOre(rawBasePoint(t,x,y),type);
       for(const [x,y,type] of fields.slice(4)){
         const a=point(x,y),b=reflect(a);
         if(!blocked(a.x,a.y,26)&&!blocked(b.x,b.y,26)&&
-           basePos.every(bp=>dist(bp,a)>165&&dist(bp,b)>165)&&
+           rawBasePos.every(bp=>dist(bp,a)>165&&dist(bp,b)>165)&&
            ore.every(q=>dist(q,a)>38&&dist(q,b)>38)&&dist(a,b)>42){
           addOre(a,type);addOre(b,type);
         }
@@ -381,7 +414,7 @@ function configureMap(n,scale=1){
   }else{
     const baseClear=quad?240:320;
     const spaced=(p,margin,separation)=>!blocked(p.x,p.y,margin)&&!lakeAt(p.x,p.y,margin+25)&&
-      basePos.every(b=>dist(b,p)>baseClear)&&ore.every(q=>dist(q,p)>separation)&&extraBonuses.every(q=>dist(q,p)>96);
+      rawBasePos.every(b=>dist(b,p)>baseClear)&&ore.every(q=>dist(q,p)>separation)&&extraBonuses.every(q=>dist(q,p)>96);
     // Search concentric rings so deposits and buffs are deterministic even on narrow shores.
     const findSite=(x,y,margin,separation)=>{
       for(let ring=0;ring<44;ring++)for(let j=0;j<=ring*10;j++){
@@ -391,14 +424,14 @@ function configureMap(n,scale=1){
       throw Error('No free deposit site');
     };
     if(trio){
-      for(let t=0;t<3;t++)for(const [x,y,type] of fields.slice(0,4))addOre(basePoint(t,x,y),type);
+      for(let t=0;t<3;t++)for(const [x,y,type] of fields.slice(0,4))addOre(rawBasePoint(t,x,y),type);
       addOre(point(W/2,area===2?626:849),1);
       for(const [x,y,type] of [[.27,.52,1],[.39,.26,0],[.4,.77,0],[.1,.45,0],[.21,.15,0]]){
         const p=findSite(W*x,H*y,38,66);
         addOre(p,type);addOre(reflect(p),type);
       }
     }else if(quad){
-      for(let t=0;t<4;t++)for(const [x,y,type] of fields.slice(0,4))addOre(basePoint(t,x,y),type);
+      for(let t=0;t<4;t++)for(const [x,y,type] of fields.slice(0,4))addOre(rawBasePoint(t,x,y),type);
       const midPairs=[];
       for(const [x,y,type] of fields.slice(4)){
         const p=findSite(x*W/1600,y*H/960,31,38);
@@ -406,7 +439,7 @@ function configureMap(n,scale=1){
       }
       for(const [rp,type] of midPairs)addOre(rp,type);
     }else{
-      for(const [x,y,type] of fields.slice(0,4))addOre(basePoint(0,x,y),type);
+      for(const [x,y,type] of fields.slice(0,4))addOre(rawBasePoint(0,x,y),type);
       for(const [x,y,type] of fields.slice(4))addOre(findSite(x*W/1600,y*H/960,33,38),type);
       for(const o of ore.slice())addOre(reflect(o),o.type);
     }
@@ -450,7 +483,7 @@ function baseAbilityCD(kind,race=0){
 }
 const STEP=1/25;
 class Match {
-  constructor(level=1, data, players=0, races=[],fieldArea=1,creative=false,botLevels=null,oreCaps=DEFAULT_ORE,startRes=null,allies=null){
+  constructor(level=1, data, players=0, races=[],fieldArea=1,creative=false,botLevels=null,oreCaps=DEFAULT_ORE,startRes=null,allies=null,spawns=null){
     configureMap(data?data.players:players,data?data.area:fieldArea);
     const baseC=Array.isArray(startRes)&&Number.isFinite(Number(startRes[0]))?clamp(Math.round(Number(startRes[0])),0,99999):(creative?5000:DEFAULT_START[0]);
     const baseA=Array.isArray(startRes)&&Number.isFinite(Number(startRes[1]))?clamp(Math.round(Number(startRes[1])),0,99999):(creative?1500:DEFAULT_START[1]);
@@ -482,6 +515,8 @@ class Match {
     if(!Array.isArray(this.s.allies)||this.s.allies.length!==this.s.races.length){
       this.s.allies=this.s.races.map((_,i)=>Array.isArray(allies)&&Number.isInteger(allies[i])&&allies[i]>=0&&allies[i]<4?allies[i]:i);
     }
+    this.s.spawns=normalizeSpawns(data?data.spawns:spawns,this.s.races.length);
+    syncBasePos(this.s.spawns);
     if(!this.s.strikes)this.s.strikes=[];
     if(!this.s.bonuses)this.s.bonuses=makeBonuses();
     if(!this.s.tech)this.s.tech=this.s.races.map(()=>({}));
@@ -521,10 +556,11 @@ class Match {
         this.s.alarms=Array(players).fill(0);
       }
       for(let team=0;team<(players||2);team++){
+        const sp=this.s.spawns[team];
         const make=(k,x,y,dir=7)=>{
-          const d=mapSize===2?(dir+team*4)%8:mapSize===3?(team===1?(12-dir)%8:team===2?(8-dir)%8:dir):
-            (team===1?(dir+4)%8:team===2?(8-dir)%8:team===3?(12-dir)%8:dir);
-          return this.spawn(k,team,basePoint(team,x,y),d);
+          const d=mapSize===2?(dir+sp*4)%8:mapSize===3?(sp===1?(12-dir)%8:sp===2?(8-dir)%8:dir):
+            (sp===1?(dir+4)%8:sp===2?(8-dir)%8:sp===3?(12-dir)%8:dir);
+          return this.spawn(k,team,rawBasePoint(sp,x,y),d);
         };
         const botLv=players?this.s.bots?.[team]:(team?level:undefined);
         make('hq',280,690); make('factory',393,643);
@@ -534,7 +570,7 @@ class Match {
         make('tank',411,735); make('wing',487,630);
         [[202,647],[210,617],[192,690],[224,736]].forEach(([x,y],i)=>{
           const d=make('drone',x,y,i===3?3:4);
-          this.gather(d,i+team*(mapSize>=3?4:fields.length));
+          this.gather(d,i+sp*(mapSize>=3?4:fields.length));
         });
       }
     }
@@ -635,6 +671,9 @@ class Match {
     if(['strong','near'].includes(patch.prio))t.prio=patch.prio;
     if(typeof patch.skipSpies==='boolean')t.skipSpies=patch.skipSpies;
     return '';
+  }
+  spawnOf(t){
+    return Array.isArray(this.s?.spawns)&&Number.isInteger(this.s.spawns[t])?this.s.spawns[t]:t;
   }
   allyOf(t){
     return Array.isArray(this.s?.allies)&&Number.isInteger(this.s.allies[t])?this.s.allies[t]:t;
@@ -1751,10 +1790,11 @@ class Match {
     const instant=this.isCreativeOwner(b.team)&&this.s.creative.instantProd;
     b.prod=instant?a.time:b.prod+dt;
     if(b.prod+1e-7<a.time)return;
-    const sign=(b.team===1||b.team===3)?-1:1;
-    const dy=mapSize===3?(b.team===2?-1:1):(b.team===1||b.team===2)?-1:1;
+    const sp=this.spawnOf(b.team);
+    const sign=(sp===1||sp===3)?-1:1;
+    const dy=mapSize===3?(sp===2?-1:1):(sp===1||sp===2)?-1:1;
     const start=k==='escort'?b:this.nav.free({x:b.x+sign*(b.kind==='hq'?-60:19),y:b.y+dy*43});
-    const e=this.spawn(k,b.team,start,(b.team===1||b.team===3)?4:0,b.race);
+    const e=this.spawn(k,b.team,start,(sp===1||sp===3)?4:0,b.race);
     b.prod=0; b.queue.shift(); if(b.freeQ)b.freeQ.shift();
     if(k==='escort'){e.parent=b.id;return;}
     if(!e.team||this.s.players)this.notify(this.name(k,e.team,b.race)+' готов','ready',e.team);
@@ -2438,8 +2478,9 @@ class Match {
       const scout=this.get(brain.scout);
       if(scout&&scout.team===bt){
         if(danger||seen.some(u=>!this.allied(u.team,bt)&&dist(scout,u)<205)||!scout.goal||t>brain.turn){
-          const sx=(bt===1||bt===3)?-128:128;
-          const sy=(mapSize===3?(bt===2?-70:70):(bt===1||bt===2)?70:-70);
+          const sp=this.spawnOf(bt);
+          const sx=(sp===1||sp===3)?-128:128;
+          const sy=(mapSize===3?(sp===2?-70:70):(sp===1||sp===2)?70:-70);
           this.set(scout,'move',point(clamp(home.x+sx,35,W-35),clamp(home.y+sy,35,H-35)));
           delete brain.scout;
         }

@@ -928,7 +928,7 @@ function modalView(){
       action('returnSolo','Вернуться к одиночной игре',t+297,()=>lan.leave(),true);
       return;
     }
-    action('retry','Ещё бой',t+277,()=>newGame(game.s.level,game.s.races,game.s.area,Boolean(game.s.creative)),true);
+    action('retry','Ещё бой',t+277,()=>newGame(game.s.level,game.s.races,game.s.area,Boolean(game.s.creative),game.s.oreCaps,game.s.startRes,game.spawnOf(0)),true);
     action('new','Раса и сложность',t+337,()=>openModal('level'));
   }
   });
@@ -1287,10 +1287,12 @@ function raceMenu(){
     btn('stInc'+i,ox+295,stRowY+4,38,36,()=>stepStart(i,step),'',true);
     label('+',ox+314,stRowY+22,20,col,'center','Russo');
   }
-  btn('back',l+18,y+468,221,54,()=>{modal=setup.back;lastView='';});
-  label('Назад',l+129,y+495,18,WHITE,'center');
-  btn('startSolo',l+251,y+468,457,54,()=>newGame(setup.level,[setup.race,setup.opponent],setup.area,Boolean(setup.creative),setup.ore,setup.startRes),setup.creative?GOLD:CYAN);
-  label(setup.creative?'Начать · Творческий режим':game.s.engaged&&!game.s.result?'Начать заново':'Начать бой',l+480,y+495,19,setup.creative?GOLD:CYAN,'center','Russo');
+  btn('back',l+18,y+468,164,54,()=>{modal=setup.back;lastView='';});
+  label('Назад',l+100,y+495,17.5,WHITE,'center');
+  btn('soloPos',l+192,y+468,176,54,()=>{setup.spawn=setup.spawn?0:1;lastView='';},CYAN);
+  label('Поз.: '+spawnLabel(2,setup.spawn?1:0),l+280,y+495,16,CYAN,'center','Russo',164);
+  btn('startSolo',l+378,y+468,330,54,()=>newGame(setup.level,[setup.race,setup.opponent],setup.area,Boolean(setup.creative),setup.ore,setup.startRes,setup.spawn?1:0),setup.creative?GOLD:CYAN);
+  label(setup.creative?'Начать · Творческий':game.s.engaged&&!game.s.result?'Начать заново':'Начать бой',l+543,y+495,18.5,setup.creative?GOLD:CYAN,'center','Russo',316);
 }
 
 function openCreative(tab){

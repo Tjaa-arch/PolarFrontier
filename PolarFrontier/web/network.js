@@ -94,14 +94,37 @@ const lan={
   screen(name){modal=name;lastView='';clearMode();banner=null;},
   makeSeats(hostRace=0){
     return [
-      {type:'human',id:0,race:validRace(hostRace)?hostRace:0,level:1,ally:0},
-      {type:'empty',id:-1,race:(hostRace+1)%3,level:1,ally:1},
-      {type:'empty',id:-1,race:(hostRace+2)%3,level:1,ally:2},
-      {type:'empty',id:-1,race:validRace(hostRace)?hostRace:0,level:2,ally:3}
+      {type:'human',id:0,race:validRace(hostRace)?hostRace:0,level:1,ally:0,pos:0},
+      {type:'empty',id:-1,race:(hostRace+1)%3,level:1,ally:1,pos:1},
+      {type:'empty',id:-1,race:(hostRace+2)%3,level:1,ally:2,pos:2},
+      {type:'empty',id:-1,race:validRace(hostRace)?hostRace:0,level:2,ally:3,pos:3}
     ];
   },
   activeSeats(){
     return this.seats.filter(s=>s&&(s.type==='human'||s.type==='bot'));
+  },
+  normalizePositions(){
+    const list=this.activeSeats();
+    const n=list.length;
+    if(!n)return;
+    const used=new Set();
+    for(const s of list){
+      if(Number.isInteger(s.pos)&&s.pos>=0&&s.pos<n&&!used.has(s.pos))used.add(s.pos);
+      else s.pos=-1;
+    }
+    for(const s of list)if(s.pos<0){
+      for(let p=0;p<n;p++)if(!used.has(p)){s.pos=p;used.add(p);break;}
+    }
+  },
+  cyclePos(seat){
+    const list=this.activeSeats();
+    const n=list.length;
+    if(n<2||!list.includes(seat))return;
+    this.normalizePositions();
+    const next=(seat.pos+1)%n;
+    const other=list.find(s=>s!==seat&&s.pos===next);
+    if(other)other.pos=seat.pos;
+    seat.pos=next;
   },
   enter(){
     if(!bridge)return;
@@ -133,10 +156,10 @@ const lan={
     this.active=false;this.playing=false;this.role='';this.ip='';this.slots=[];this.seats=[];this.target=-1;
     if(this.backup){
       const b=this.backup;
-      me=0;configureMap(b.game.s.players||2,b.game.s.area);game=b.game;selected=b.selected;speed=b.speed;
+      me=0;configureMap(b.game.s.players||2,b.game.s.area);game=b.game;syncBasePos(game.s.spawns);selected=b.selected;speed=b.speed;
       Object.assign(cam,b.cam);constrain();this.backup=null;
     }else if(game?.s){
-      configureMap(game.s.players||2,game.s.area);
+      configureMap(game.s.players||2,game.s.area);syncBasePos(game.s.spawns);
     }
     transition=0;carry=0;resetTouches();lastTick=performance.now();
     this.error=reason;
@@ -151,6 +174,7 @@ const lan={
     else this.screen('netMenu');
   },
   room(){
+    this.normalizePositions();
     this.send(-1,{op:'room',seats:this.seats,area:this.area,ore:this.ore,startRes:this.startRes});
     lastView='';
   },
@@ -182,14 +206,16 @@ const lan={
   },
   start(){
     if(!this.ready())return;
+    this.normalizePositions();
     const list=this.activeSeats();
     this.slots=list.map(s=>s.type==='human'?s.id:-1);
     const races=list.map(s=>s.race);
     const allies=list.map((s,i)=>Number.isInteger(s.ally)&&s.ally>=0&&s.ally<4?s.ally:i);
+    const spawns=list.map((s,i)=>Number.isInteger(s.pos)&&s.pos>=0&&s.pos<list.length?s.pos:i);
     const botLevels={};
     list.forEach((s,ti)=>{if(s.type==='bot')botLevels[ti]=s.level;});
     bridge.lock();
-    this.begin(0,new Match(1,null,list.length,races,this.area,false,botLevels,this.ore,this.startRes,allies));
+    this.begin(0,new Match(1,null,list.length,races,this.area,false,botLevels,this.ore,this.startRes,allies,spawns));
     this.broadcast();
   },
   begin(t,match){
@@ -256,6 +282,7 @@ const lan={
       }
       const oldBuildings=game.buildings;
       game.s=s;
+      syncBasePos(s.spawns);
       game.byId=new Map(game.all.map(e=>[e.id,e]));
       game.buildings=game.all.filter(isBuilding);
       if(oldBuildings.length!==game.buildings.length||game.buildings.some((b,i)=>oldBuildings[i].id!==b.id)){
@@ -298,7 +325,7 @@ const lan={
           for(let i=this.seats.length-1;i>=1;i--)if(this.seats[i].type==='bot'){idx=i;break;}
         }
         if(idx<0){this.send(ev.id,{op:'full'});return;}
-        this.seats[idx]={type:'human',id:ev.id,race:0,level:this.seats[idx].level??1,ally:this.seats[idx].ally??idx};
+        this.seats[idx]={type:'human',id:ev.id,race:0,level:this.seats[idx].level??1,ally:this.seats[idx].ally??idx,pos:this.seats[idx].pos??idx};
       }
       this.room();return;
     }
@@ -306,7 +333,7 @@ const lan={
       if(!this.playing){
         const idx=this.seats.findIndex(s=>s.type==='human'&&s.id===ev.id);
         if(idx>=1){
-          this.seats[idx]={type:'empty',id:-1,race:idx%3,level:1,ally:idx};
+          this.seats[idx]={type:'empty',id:-1,race:idx%3,level:1,ally:idx,pos:idx};
           this.room();
         }
         return;
@@ -333,6 +360,11 @@ const lan={
         if(seat){seat.ally=m.ally;this.room();}
         return;
       }
+      if(!this.playing&&m.op==='pos'){
+        const seat=this.seats.find(s=>s.type==='human'&&s.id===ev.id);
+        if(seat){this.cyclePos(seat);this.room();}
+        return;
+      }
       const t=this.slots.indexOf(ev.id);
       if(this.playing&&t>0&&m.op==='pause'&&typeof m.on==='boolean'&&!game.s.result){
         game.s.paused=m.on;
@@ -354,8 +386,9 @@ const lan={
         const race=validRace(s?.race)?s.race:i%3;
         const level=Number.isInteger(s?.level)&&s.level>=0&&s.level<LEVELS.length?s.level:1;
         const ally=Number.isInteger(s?.ally)&&s.ally>=0&&s.ally<4?s.ally:i;
+        const pos=Number.isInteger(s?.pos)&&s.pos>=0&&s.pos<4?s.pos:i;
         const id=Number.isInteger(s?.id)?s.id:-1;
-        return {type,id,race,level,ally};
+        return {type,id,race,level,ally,pos};
       });
       this.area=validArea(m.area)?m.area:1;
       if(Array.isArray(m.ore)&&m.ore.length===2)this.ore=[clamp(Math.round(Number(m.ore[0])||4000),1000,50000),clamp(Math.round(Number(m.ore[1])||2000),1000,50000)];
@@ -502,19 +535,28 @@ function networkMenu(){
           label('Человек · Wi-Fi',cx,top+179.5,13,LIME,'center','Exo',132);
         }
 
-        // Выбор союза (игрок+игрок, игрок+бот, бот+бот)
+        // Выбор союза и позиции на карте (независимо от цвета)
         const canEditAlly=host||self;
+        const posIdx=Number.isInteger(seat.pos)&&seat.pos>=0&&seat.pos<count?seat.pos:activeIdx;
+        const posTxt=count>=2?spawnLabel(count,posIdx):'↙ ЮЗ';
         if(canEditAlly){
-          btn('seatAlly'+i,cardL+9,top+207,145,39,()=>{
+          btn('seatAlly'+i,cardL+9,top+207,71,39,()=>{
             const next=(ally+1)%4;
             if(host){seat.ally=next;lan.room();}
             else lan.send(0,{op:'ally',ally:next});
           },allyCol,true);
-          label('Союз '+(ally+1),cx-5,top+226.5,14.5,allyCol,'center','Russo',118);
-          label('›',cardL+142,top+226.5,17,allyCol,'center');
+          label('Союз '+(ally+1),cardL+44.5,top+226.5,12.5,allyCol,'center','Russo',65);
+          btn('seatPos'+i,cardL+83,top+207,71,39,()=>{
+            if(count<2)return;
+            if(host){lan.cyclePos(seat);lan.room();}
+            else lan.send(0,{op:'pos'});
+          },count>=2?CYAN:'',true);
+          label(posTxt,cardL+118.5,top+226.5,12.5,count>=2?WHITE:DIM,'center','Russo',65);
         }else{
-          plate(cardL+9,top+207,145,39,'#061220',allyCol,5);
-          label('Союз '+(ally+1),cx,top+226.5,14.5,allyCol,'center','Russo',132);
+          plate(cardL+9,top+207,71,39,'#061220',allyCol,5);
+          label('Союз '+(ally+1),cardL+44.5,top+226.5,12.5,allyCol,'center','Russo',65);
+          plate(cardL+83,top+207,71,39,'#061220','#294158',5);
+          label(posTxt,cardL+118.5,top+226.5,12.5,WHITE,'center','Russo',65);
         }
       }else{
         label('Слот '+(i+1),cx,top+22,15.5,'#6f8ca8','center','Russo');

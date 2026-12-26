@@ -99,13 +99,14 @@ function openModal(which){
   if(which==='level'){
     setup={race:game.s.races[0],opponent:game.s.races[1],level:game.s.level,area:game.s.area,
       ore:(game.s.oreCaps||DEFAULT_ORE).slice(),startRes:(game.s.startRes||DEFAULT_START).slice(),
-      creative:Boolean(game.s.creative),back:previous};
+      spawn:game.spawnOf(0),creative:Boolean(game.s.creative),back:previous};
   }
   clearMode();banner=null;lastView='';save();
 }
 function closeModal(){modal='';creativePad=null;lastView='';lastTick=performance.now();carry=0;}
-function newGame(lvl,races=game.s.races,fieldArea=game.s.area,creative=false,oreCaps=game.s.oreCaps||DEFAULT_ORE,startRes=game.s.startRes||DEFAULT_START){
-  game=new Match(lvl,null,0,races,fieldArea,creative,null,oreCaps,startRes);lan.target=-1;
+function newGame(lvl,races=game.s.races,fieldArea=game.s.area,creative=false,oreCaps=game.s.oreCaps||DEFAULT_ORE,startRes=game.s.startRes||DEFAULT_START,spawn0=0){
+  const spawns=spawn0===1?[1,0]:[0,1];
+  game=new Match(lvl,null,0,races,fieldArea,creative,null,oreCaps,startRes,null,spawns);lan.target=-1;
   cameraStart(); speed=1;
   banner=null;transition=0;
   closeModal();
@@ -333,19 +334,8 @@ function fieldTap(p){
     if(err)warn(err);else toast('Ремонт · '+game.name(b.kind,b.team,b.race)+(b.team!==me?' (Союзник)':''),LIME);
     return;
   }
-  // Прямой клик по союзному (чужому в союзе) объекту: не захватываем управление, а назначаем охрану или ремонт.
+  // Прямой клик по союзному (чужому в союзе) объекту: не захватываем управление; охрана — только через кнопку «Охрана».
   if(b&&b.team!==me&&game.allied(b.team,me)){
-    const guards=group.filter(u=>isArmy(u)&&!u.parent);
-    if(guards.length&&!b.parent&&!b.illusion){
-      const err=issue('guard',guards,{enemy:b.id});
-      if(err)warn(err);
-      else{
-        game.emit('waypoint',b,{},.75);
-        toast('Охрана союзника · '+game.name(b.kind,b.team,b.race)+' ('+guards.length+')',CYAN);
-        audio.play('move');
-      }
-      return;
-    }
     if(e.kind==='drone'&&e.race===0&&group.length===1&&!e.illusion&&!b.build&&!b.illusion&&!b.cloaked&&!b.buried&&b.hp<game.maxHP(b)){
       const err=issue('repairTarget',[e],{enemy:b.id});
       if(err)warn(err);
@@ -363,19 +353,6 @@ function fieldTap(p){
     // Не перехватываем клик на автономных пчёл/перехватчиков (b.parent), когда игрок отдаёт приказ выбранному отряду.
     if(b.parent){
       if(!group.length||isBuilding(e)){select([game.get(b.parent)]);audio.play('ok');return;}
-    }else if(group.length>=2&&group.some(isArmy)&&!b.illusion){
-      // Выделено несколько юнитов + клик по своему юниту или зданию: оставшиеся юниты идут за ним и охраняют его.
-      const guards=group.filter(u=>u.id!==b.id&&isArmy(u)&&!u.parent);
-      if(guards.length){
-        const err=issue('guard',guards,{enemy:b.id});
-        if(!err){
-          game.emit('waypoint',b,{},.75);
-          select([b]);
-          toast((isBuilding(b)?'Охрана здания · ':'Охрана · ')+game.name(b.kind,b.team,b.race)+' ('+guards.length+')',CYAN);
-          audio.play('move');
-          return;
-        }
-      }
     }else{
       if(isArmy(b)&&lastTap&&lastTap.kind===b.kind&&elapsed-lastTap.time<.36){
         select(game.all.filter(q=>q.kind===b.kind&&q.race===b.race&&q.team===me&&inScreen(q)&&!q.parent));
