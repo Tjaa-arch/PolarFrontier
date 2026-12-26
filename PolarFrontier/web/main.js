@@ -35,10 +35,28 @@ function baseView(){
   const north=basePos[me].y<H/2;
   return basePoint(me,316,north?685:668);
 }
+function focusHub(){
+  const bases=game.bases(me).slice().sort((a,b)=>dist(a,basePos[me])-dist(b,basePos[me]));
+  if(!bases.length)return;
+  const cur=view()[0];
+  const curIdx=cur&&cur.kind==='hq'?bases.indexOf(cur):-1;
+  const b=bases[curIdx>=0?(curIdx+1)%bases.length:0];
+  select([b]);
+  centerOn(dist(b,basePos[me])<4?baseView():b);
+  audio.play('ok');
+}
+function cycleBuilding(dir){
+  const cur=view()[0];
+  if(!cur||!isBuilding(cur)||cur.team!==me)return false;
+  const same=game.buildings.filter(b=>b.team===me&&b.kind===cur.kind&&b.hp>0&&!b.illusion).sort((a,b)=>a.id-b.id);
+  if(same.length<=1)return false;
+  const idx=same.indexOf(cur);
+  const next=same[(idx+dir+same.length)%same.length];
+  select([next]);centerOn(next);audio.play('ok');
+  return true;
+}
 function home(){
-  const bases=game.bases(me);
-  const b=bases[(bases.indexOf(view()[0])+1)%bases.length];
-  if(b){select([b]);centerOn(dist(b,basePos[me])<4?baseView():b);}
+  focusHub();
 }
 function toast(text,color=CYAN){banner={text,color,end:elapsed+2.1};}
 function warn(reason){audio.play('error');toast(reason,GOLD);}
@@ -323,14 +341,12 @@ function down(ev){
     if(!modal)pinch=gesture();return;
   }
   const button=hit(p);
-  const mouseBtn=ev.pointerType==='mouse'?ev.button:0;
-  drag={start:p,prev:p,button,at:performance.now(),moved:false,mouseBtn,shift:Boolean(ev.shiftKey)};
-  if(mouseBtn===2){
-    if(button)drag.button=null;
+  const isMouse=ev.pointerType==='mouse';
+  const mouseBtn=isMouse?ev.button:0;
+  drag={start:p,prev:p,button,at:performance.now(),moved:false,isMouse,mouseBtn,shift:Boolean(ev.shiftKey)};
+  if(mouseBtn===2||mouseBtn===1){
+    drag.button=null;
     return;
-  }
-  if(mouseBtn===1){
-    drag.button=null;return;
   }
   if(button){
     pressed=button.id;
@@ -353,8 +369,10 @@ function move(ev){
   if(!drag)return;
   const a=drag.start;
   if(!drag.moved&&Math.hypot(p.x-a.x,p.y-a.y)<8)return;
+  // На ПК: зажатая ЛКМ выделяет юнитов рамкой; зажатая ПКМ / СКМ перемещает камеру.
+  // На сенсорном экране: перетаскивание двигает камеру, удержание 340 мс открывает рамку.
   if(!marquee&&!drag.moved&&!drag.button&&!mode&&
-     (drag.mouseBtn===2||(drag.mouseBtn===0&&drag.shift)||performance.now()-drag.at>340))
+     ((drag.isMouse&&drag.mouseBtn===0)||(!drag.isMouse&&performance.now()-drag.at>340)))
     marquee={x:a.x,y:a.y,x2:p.x,y2:p.y};
   drag.moved=true;
   if(drag.button){
@@ -373,29 +391,16 @@ function up(ev){
   if(!modal&&(!old.button||!['pause','mission','lan','setup','creative'].includes(old.button.id)))game.s.engaged=true;
   if(marquee){
     const {x,y,x2,y2}=marquee;marquee=null;
-    const list=game.all.filter(e=>{
-      const v=screenPos(e);
-      return isArmy(e)&&e.team===me&&(v.x-x)*(v.x-x2)<=0&&(v.y-y)*(v.y-y2)<=0;
-    });
+    const inBox=e=>{const v=screenPos(e);return e.team===me&&(v.x-x)*(v.x-x2)<=0&&(v.y-y)*(v.y-y2)<=0;};
+    let list=game.all.filter(e=>isArmy(e)&&inBox(e));
+    if(!list.length)list=game.all.filter(e=>e.kind==='drone'&&!e.illusion&&inBox(e));
     if(list.length){select(list);audio.play('ok');}
-    else toast('В рамке нет боевых машин',GOLD);
+    else toast('В рамке нет юнитов',GOLD);
   }else if(old.mouseBtn===2&&!old.moved&&!modal){
     if(mode){clearMode();audio.play('ok');}
-    else if(view().length){
-      const at=worldPos(p),group=view(),e=group[0],b=entityAt(at);
-      const dep=ore.find(o=>Math.hypot(o.x-at.x,(o.y-7-at.y)*1.25)<(o.type?28:24));
-      if(e.kind==='drone'&&!e.illusion&&dep){
-        issue('mine',[e],{node:dep.i});game.emit('waypoint',dep,{},.7);audio.play('move');
-      }else if(b&&b.team!==me&&isArmy(e)){
-        send(group,'focus',b,b.id);
-      }else if(!isBuilding(e)){
-        send(group,'move',at);
-      }else{
-        select([]);audio.play('ok');
-      }
-    }
-  }else if(old.mouseBtn===1){
-    // Middle-click pan only.
+    else if(view().length){select([]);audio.play('ok');}
+  }else if(old.mouseBtn===1||(old.mouseBtn===2&&old.moved)){
+    // Camera pan only.
   }else if(old.button){
     const area=hit(p);
     if(area&&area.id===old.button.id&&area.act){
@@ -522,16 +527,19 @@ async function init(){
       if(modal==='join'&&(/^[0-9.]$/.test(e.key)||e.key==='Backspace')){
         lanKey(e.key);return;
       }
-      if(e.key==='Escape'||e.key===' '){
+      if(e.key==='Escape'){
         if(modal==='pause')closeModal();else window.gameBack();e.preventDefault();return;
       }
       if(!modal){
+        if(e.code==='Space'){e.preventDefault();focusHub();draw();return;}
         if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','KeyW','KeyA','KeyS','KeyD'].includes(e.code)){
           keysDown.add(e.code);return;
         }
-        if(e.code==='KeyH'||e.key==='1'){home();draw();return;}
+        if(e.code==='KeyQ'){if(cycleBuilding(-1)){draw();return;}}
+        if(e.code==='KeyE'){if(cycleBuilding(1)){draw();return;}}
+        if(e.code==='KeyH'||e.key==='1'){focusHub();draw();return;}
         if(e.code==='Digit2'){selectAll();draw();return;}
-        if(e.code==='KeyQ'||e.key==='Delete'){select([]);audio.play('ok');draw();return;}
+        if(e.key==='Delete'){select([]);audio.play('ok');draw();return;}
       }
     });
     window.addEventListener('keyup',e=>{keysDown.delete(e.code);});
