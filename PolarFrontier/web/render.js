@@ -104,116 +104,11 @@ function makeGoldTeamSprite(img0,img1){
   cx.putImageData(frame,0,0);
   return cv;
 }
-function makeLabSprite(race,team){
-  // Пиксельный спрайт 64x60 в стиле остальных зданий, масштабированный x3 без сглаживания (192x180).
-  const lo=document.createElement('canvas');
-  lo.width=64;lo.height=60;
-  const p=lo.getContext('2d');
-  const tc=['#3da8ff','#f2574f','#c96eff','#f5bd3d'][team]||'#3da8ff';
-  const tcHi=['#8cd4ff','#ff9b95','#ebbdff','#ffe48f'][team]||'#8cd4ff';
-  const tcLo=['#1a5c99','#8f2420','#6b2a96','#9c6d12'][team]||'#1a5c99';
-  const out='#09111c';
-  const px=(x,y,w,h,col)=>{p.fillStyle=col;p.fillRect(x|0,y|0,w|0,h|0);};
-
-  if(race===0){
-    // Союз — Лаборатория: бронированный пиксельный бункер с синим куполом и антенной
-    px(10,44,44,10,'#060d17');
-    px(11,34,42,16,out);
-    px(12,35,40,14,'#2b3e52');
-    px(14,36,36,4,'#47627c');
-    px(12,45,40,3,'#1a2838');
-    // Командные полосы по бокам
-    px(13,40,8,5,tc);px(13,40,8,1,tcHi);px(13,44,8,1,tcLo);
-    px(43,40,8,5,tc);px(43,40,8,1,tcHi);px(43,44,8,1,tcLo);
-    // Центральный корпус
-    px(17,22,30,17,out);
-    px(18,23,28,15,'#395069');
-    px(19,24,26,3,'#607e9c');
-    px(22,33,20,5,'#192838');
-    px(24,34,16,3,tc);px(24,34,16,1,tcHi);
-    // Пиксельный энергетический купол
-    px(21,14,22,12,out);
-    px(23,13,18,12,out);
-    px(22,15,20,9,'#187a9e');
-    px(24,14,16,9,'#39d8ff');
-    px(26,15,12,4,'#9ef6ff');
-    px(27,16,4,2,'#ffffff');
-    // Решётка-сканлайны на куполе
-    px(22,19,20,1,'#0f4d6b');px(22,22,20,1,'#0f4d6b');
-    // Заклёпки и боковые вентиляторы
-    px(15,37,2,2,'#8fb5d4');px(47,37,2,2,'#8fb5d4');
-    // Антенна-тарелка справа
-    px(42,7,3,16,out);px(43,8,1,14,'#a9c8e0');
-    px(39,5,9,4,out);px(40,6,7,2,'#62efff');px(42,6,3,1,'#ffffff');
-  }else if(race===1){
-    // Люмены — Святилище: ступенчатый золотисто-синий алтарь и парящий кристалл
-    px(12,45,40,9,'#060d17');
-    px(13,38,38,12,out);
-    px(14,39,36,10,'#213652');
-    px(16,39,32,2,'#d4ae55');
-    px(17,33,30,8,out);
-    px(18,34,28,6,'#2d4a6e');
-    px(19,34,26,2,'#f2d27a');
-    // Боковые энергопилоны с командным цветом
-    for(const sx of [14,44]){
-      px(sx,26,6,14,out);px(sx+1,27,4,12,'#36577d');
-      px(sx+2,28,2,8,tc);px(sx+2,28,2,2,tcHi);
-      px(sx+1,25,4,2,'#f2d27a');
-    }
-    // Энергокольцо основания
-    px(22,36,20,3,tc);px(24,37,16,1,'#b8fff5');
-    // Парящий пиксельный кристалл в центре
-    px(29,6,6,3,out);px(27,9,10,4,out);px(25,13,14,10,out);px(27,23,10,4,out);px(29,27,6,4,out);
-    px(30,7,4,2,'#ffffff');
-    px(28,9,8,4,'#9efff3');
-    px(26,13,12,9,'#3cead9');
-    px(28,22,8,4,tc);
-    px(30,26,4,3,tcLo);
-    // Грани кристалла
-    px(27,13,3,8,'#d4fffb');px(34,14,3,7,'#1d9e9b');px(29,11,2,4,'#ffffff');
-    // Парящие пиксельные руны
-    px(20,17,2,2,'#9efff3');px(42,17,2,2,'#9efff3');
-  }else{
-    // Хитары — Эволютариум: хитиновый органический улей со светящимися био-капсулами
-    px(10,44,44,10,'#060d17');
-    px(11,32,42,18,out);
-    px(13,26,38,22,out);
-    px(17,20,30,24,out);
-    // Слои хитинового панциря
-    px(12,34,40,14,'#2b3822');
-    px(14,28,36,16,'#3d4f2d');
-    px(18,22,28,16,'#4f6638');
-    // Ребристые сегменты и тёмные швы
-    px(14,38,36,2,'#1e2918');px(16,32,32,2,'#26331e');
-    // Командные био-прожилки
-    px(14,42,10,3,tc);px(15,42,6,1,tcHi);
-    px(40,42,10,3,tc);px(43,42,6,1,tcHi);
-    px(26,40,12,4,tc);px(28,40,8,1,tcHi);
-    // Три светящиеся споры / био-капсулы
-    const sacs=[[18,24,9,8],[37,24,9,8],[25,13,14,12]];
-    for(const [sx,sy,sw,sh] of sacs){
-      px(sx-1,sy-1,sw+2,sh+2,out);
-      px(sx,sy,sw,sh,'#78c934');
-      px(sx+1,sy+1,sw-2,sh-3,'#bdfc58');
-      px(sx+2,sy+2,3,2,'#f2ffba');
-    }
-    // Хитиновые шипы по краям
-    px(9,39,3,4,out);px(10,40,2,2,'#6b824d');
-    px(52,39,3,4,out);px(52,40,2,2,'#6b824d');
-  }
-
-  const cv=document.createElement('canvas');
-  cv.width=192;cv.height=180;
-  const g=cv.getContext('2d');
-  g.imageSmoothingEnabled=false;
-  g.drawImage(lo,0,0,192,180);
-  return cv;
-}
 async function loadArt(){
   terrainImage();
   const assets=['ice0','ice1'];
   for(const [race,{prefix}] of RACES.entries())for(const k of Object.keys(units)){
-    if((race===0&&k==='escort')||k==='lab')continue;
+    if(race===0&&k==='escort')continue;
     for(let i=0;i<3;i++)assets.push(prefix+k+i);
   }
   await Promise.all(assets.map(k=>new Promise((ok,fail)=>{
@@ -222,11 +117,7 @@ async function loadArt(){
   })));
   for(const [race,{prefix}] of RACES.entries())for(const k of Object.keys(units)){
     if(race===0&&k==='escort')continue;
-    if(k==='lab'){
-      for(let t=0;t<4;t++)art[prefix+'lab'+t]=makeLabSprite(race,t);
-    }else{
-      art[prefix+k+'3']=makeGoldTeamSprite(art[prefix+k+'0'],art[prefix+k+'1']);
-    }
+    art[prefix+k+'3']=makeGoldTeamSprite(art[prefix+k+'0'],art[prefix+k+'1']);
   }
   if(!await zoneReady)throw Error(zoneName);
 }
@@ -446,6 +337,79 @@ function headquartersGuard(e){
     }
   }
 }
+function drawLabAnim(e,phase){
+  if(e.kind!=='lab'||e.build||e.illusion)return;
+  const x=e.x,y=e.y,t=elapsed+e.id*1.37;
+  if(e.race===1){
+    // Люмены: летающие мини-кристаллы вокруг округлого гранёного сапфира (с сортировкой по глубине)
+    const cy=y-25,rx=25,ry=9;
+    for(let i=0;i<4;i++){
+      const a=t*1.35+i*TAU/4;
+      const inFront=Math.sin(a)>=0;
+      if((phase==='front')!==inFront)continue;
+      const cx=x+Math.cos(a)*rx;
+      const cz=cy+Math.sin(a)*ry+Math.sin(t*2.8+i*1.9)*2.4;
+      const sc=inFront?1:.82;
+      glow(cx,cz,7*sc,'#4ef2ff',inFront?.36:.2);
+      poly([cx,cz-5.2*sc,cx+3.2*sc,cz,cx,cz+5.2*sc,cx-3.2*sc,cz],'#48e8ff','#06101d',.9);
+      poly([cx,cz-4.2*sc,cx+1.6*sc,cz-0.6*sc,cx,cz+1.4*sc,cx-1.6*sc,cz-0.6*sc],'#d8ffff');
+    }
+    if(phase==='front'){
+      glow(x,cy-2,17,'#33b8ff',.14+.09*Math.sin(t*2.4));
+    }
+  }else if(e.race===2&&phase==='front'){
+    // Хитары: зелёное око с маленькими горизонтальными лучами-зигзагами в стороны
+    const ey=y-27,pulse=.5+.5*Math.sin(t*3.8);
+    glow(x,ey,14,'#9bff2a',.22+.16*pulse);
+    const active=e.study||Math.sin(t*1.7)>-.25;
+    if(active){
+      const snap=Math.floor(t*11);
+      for(const dir of [-1,1]){
+        const sx=x+dir*9,len=13+((snap*7+dir*3+e.id)%6);
+        const pts=[[sx,ey]];
+        for(let s=1;s<=4;s++){
+          const f=s/4;
+          const j=((snap*13+s*17+e.id*5+(dir>0?3:0))%7-3)*(s===4?.45:1.15);
+          pts.push([sx+dir*len*f,ey+j]);
+        }
+        c.save();
+        c.beginPath();c.moveTo(pts[0][0],pts[0][1]);
+        for(let s=1;s<pts.length;s++)c.lineTo(pts[s][0],pts[s][1]);
+        c.strokeStyle='#88ff24aa';c.lineWidth=2.6;c.stroke();
+        c.strokeStyle='#efffb8';c.lineWidth=1.05;c.stroke();
+        c.restore();
+      }
+    }
+  }else if(e.race===0&&phase==='front'){
+    // Союз: периодическая работа 3D-принтера (движение каретки, луч, искры) и скан радиотелескопа
+    const cycle=t%6.4;
+    const working=Boolean(e.study)||cycle<4.1;
+    if(working){
+      const hx=x+Math.sin(t*2.9)*7.5;
+      const hy=y-23;
+      const tx=x+Math.sin(t*2.9+.35)*5.5;
+      const ty=y-11+Math.cos(t*4.1)*2.2;
+      // Движущаяся печатающая головка
+      fill(hx-3.5,hy-2,7,4.5,'#203347');
+      fill(hx-2.5,hy-1,5,2,'#82b8d9');
+      fill(hx-1,hy+1.5,2,2,'#62f3ff');
+      // Лазер печати на стол
+      line(hx,hy+3,tx,ty,'#45eeff88',2.4);
+      line(hx,hy+3,tx,ty,'#d8ffff',1);
+      glow(tx,ty,9,'#3ef0ff',.45+.25*Math.sin(t*14));
+      const sp=(t*3.5)%1;
+      fill(tx+Math.sin(t*19)*4*sp,ty-6*sp,1.6,1.6,WHITE);
+    }
+    // Небольшой радиотелескоп сверху справа: маячок и лёгкий импульс сканирования
+    const dx=x+20,dy=y-35;
+    const blink=.5+.5*Math.sin(t*4.2);
+    glow(dx,dy,6,working?'#58eeff':'#ffaa33',.22+.32*blink);
+    if(working){
+      const wave=(t*.9)%1;
+      guardArc(dx-2,dy-1,4+wave*10,3+wave*7,-2.5,-1.1,'#58eeff',1.1*(1-wave));
+    }
+  }
+}
 function drawEntity(e){
   const k=e.kind,a=stats(k,e.race),x=e.x,y=e.y,r=a.r, ally=e.team===me;
   const hp=game.maxHP(e),race=e.race,ghost=e.illusion&&(ally||spectating());
@@ -497,7 +461,9 @@ function drawEntity(e){
   if(e.cloaked)c.globalAlpha=.37+.10*Math.sin(elapsed*5);
   if(e.buried)c.globalAlpha=ally?.37:.74;
   if(ghost)c.globalAlpha*=.49+.12*Math.sin(elapsed*4+e.id);
+  drawLabAnim(e,'back');
   imageUnit(k,e.team,e.dir,x,sy,1,race);
+  drawLabAnim(e,'front');
   c.restore();
   if(ghost){
     const scan=sy+.4*r-(elapsed*.68%1)*(a.building?h*.8:r*1.45);
