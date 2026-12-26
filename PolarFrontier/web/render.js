@@ -358,28 +358,9 @@ function drawLabAnim(e,phase){
       glow(x,cy-2,17,'#33b8ff',.14+.09*Math.sin(t*2.4));
     }
   }else if(e.race===2&&phase==='front'){
-    // Хитары: зелёное око с маленькими горизонтальными лучами-зигзагами в стороны
+    // Хитары: мягкое пульсирующее свечение зелёного ока
     const ey=y-27,pulse=.5+.5*Math.sin(t*3.8);
     glow(x,ey,14,'#9bff2a',.22+.16*pulse);
-    const active=e.study||Math.sin(t*1.7)>-.25;
-    if(active){
-      const snap=Math.floor(t*11);
-      for(const dir of [-1,1]){
-        const sx=x+dir*9,len=13+((snap*7+dir*3+e.id)%6);
-        const pts=[[sx,ey]];
-        for(let s=1;s<=4;s++){
-          const f=s/4;
-          const j=((snap*13+s*17+e.id*5+(dir>0?3:0))%7-3)*(s===4?.45:1.15);
-          pts.push([sx+dir*len*f,ey+j]);
-        }
-        c.save();
-        c.beginPath();c.moveTo(pts[0][0],pts[0][1]);
-        for(let s=1;s<pts.length;s++)c.lineTo(pts[s][0],pts[s][1]);
-        c.strokeStyle='#88ff24aa';c.lineWidth=2.6;c.stroke();
-        c.strokeStyle='#efffb8';c.lineWidth=1.05;c.stroke();
-        c.restore();
-      }
-    }
   }else if(e.race===0&&phase==='front'){
     // Союз: периодическая работа 3D-принтера (движение каретки, луч, искры) и скан радиотелескопа
     const cycle=t%6.4;
@@ -552,7 +533,7 @@ function drawEntity(e){
       }
     }
     if(k==='factory'&&e.queue.length)glow(x,y-3,22,col,.45+.25*Math.sin(elapsed*6));
-    if((elapsed*1.5%1)<.45){
+    if(k!=='lab'&&(elapsed*1.5%1)<.45){
       const dx=k==='hq'?-24:k==='factory'?23:k==='tower'?7:13;
       glow(x+dx,y-h*.48,4,k==='hq'?GOLD:col,.75);
     }
