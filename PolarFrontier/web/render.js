@@ -1097,7 +1097,11 @@ function paintWorld(){
     brackets(b.x,ty,r,r*.84,'#031324',6,3.3);
     brackets(b.x,ty,r,r*.84,tone,6,1.75);
   }
-  for(const f of game.effects)if(inView(f)&&!f.hidden)fx(f);
+  for(const f of game.effects){
+    if(!inView(f)||f.hidden)continue;
+    if(f.type!=='waypoint'&&f.type!=='target'&&f.team!==me&&!spectating()&&!game.visible(f))continue;
+    fx(f);
+  }
   for(const pos of enemyBases()){
     const t=pos.team,col=PAINT[t];
     if(game.visible(pos)||!inView(pos))continue;
