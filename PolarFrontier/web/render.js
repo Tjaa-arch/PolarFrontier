@@ -1020,17 +1020,54 @@ function drawPlacementZones(origin,end){
   }
   c.restore();
 }
+function maskBakedPads(){
+  if(!(mapSeed>0)||!defaultBasePos||!defaultBasePos.length)return;
+  const k8=area===8?1.75:1;
+  const rx=155*k8, ry=112*k8;
+  for(const bp of defaultBasePos){
+    c.save();
+    c.translate(bp.x,bp.y);
+    c.scale(1,ry/rx);
+    const g=c.createRadialGradient(0,0,rx*.25,0,0,rx);
+    g.addColorStop(0,'#213041');
+    g.addColorStop(.68,'#1d2a3a');
+    g.addColorStop(1,'rgba(29,42,58,0)');
+    c.fillStyle=g;
+    c.beginPath();c.arc(0,0,rx,0,TAU);c.fill();
+    c.restore();
+  }
+}
+function drawBasePads(bodies){
+  if(!(mapSeed>0))return;
+  for(const b of bodies){
+    if(b.kind!=='hq'||b.illusion||b.hp<=0)continue;
+    const x=b.x,y=b.y+4,rx=78,ry=52;
+    const pts=[];
+    for(let i=0;i<6;i++){
+      const a=i*Math.PI/3+Math.PI/6;
+      pts.push(x+Math.cos(a)*rx,y+Math.sin(a)*ry);
+    }
+    poly(pts,'#1c2a3a','#466078',2);
+    const inner=[];
+    for(let i=0;i<6;i++){
+      const a=i*Math.PI/3+Math.PI/6;
+      inner.push(x+Math.cos(a)*(rx-11),y+Math.sin(a)*(ry-7));
+    }
+    poly(inner,'#14202e','#2f465c',1.2);
+  }
+}
 function paintWorld(){
   fill(0,0,sw,sh,'#0c1421');
   const origin=worldPos(point(0,0)), end=worldPos(point(sw,sh));
   const inView=e=>e.x>origin.x-65&&e.y>origin.y-65&&e.x<end.x+65&&e.y<end.y+85;
   c.save(); c.translate(-origin.x*z,-origin.y*z);c.scale(z,z); c.imageSmoothingEnabled=true;
   const terrain=terrainImage();
-  if(terrain){c.drawImage(terrain,0,0,W,H);animateTerrain(origin,end);}
+  if(terrain){c.drawImage(terrain,0,0,W,H);maskBakedPads();animateTerrain(origin,end);}
   for(const o of ore)if(inView(o))drawOre(o);
   if(!spectating())fogLayer();
   for(const b of game.s.bonuses)if(b.readyAt<=game.s.time&&inView(b))drawBonus(b);
   const bodies=game.all.filter(e=>inView(e)&&game.visible(e)).sort((a,b)=>(units[a.kind].air?1000:0)+a.y-(units[b.kind].air?1000:0)-b.y);
+  drawBasePads(bodies);
   for(const e of game.all)if(e.team===me&&(e.radar||e.senseUntil>game.s.time)){
     const r=game.detection(e);if(r)scanZone(e,r);
   }

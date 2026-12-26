@@ -112,7 +112,7 @@ function lakeAt(x,y,pad=0,kind){
 }
 const point=(x,y)=>({x,y});
 const center=n=>point((n%NX+.5)*CELL, (Math.floor(n/NX)+.5)*CELL);
-let points,rocks,ore,terrainMask,basePos,rawBasePos,lakes,extraBonuses;
+let points,rocks,ore,terrainMask,basePos,rawBasePos,defaultBasePos,lakes,extraBonuses;
 const gridIndex=p=>clamp(Math.floor(p.x/CELL),0,NX-1)+NX*clamp(Math.floor(p.y/CELL),0,NY-1);
 const heading=(a,b)=>(Math.round(Math.atan2((b.y-a.y)/YS,b.x-a.x)*4/Math.PI)+8)%8;
 
@@ -405,6 +405,7 @@ function configureMap(n,scale=1,seed=0){
   const defaultRaw=trio?[point(Math.round(280*k8),H-Math.round(210*k8)),point(W-Math.round(280*k8),H-Math.round(210*k8)),point(W/2,Math.round(198*k8))]:
     quad?[point(Math.round(280*k8),H-Math.round(270*k8)),point(W-Math.round(280*k8),Math.round(270*k8)),point(qx,qy),point(W-qx,H-qy)]:
     [point(Math.round(280*k8),H-Math.round(270*k8)),point(W-Math.round(280*k8),Math.round(270*k8))];
+  defaultBasePos=defaultRaw;
   if(normSeed>0){
     // По-настоящему случайное несимметричное расположение баз (разные расстояния между базами).
     let st=normSeed;
@@ -441,6 +442,7 @@ function configureMap(n,scale=1,seed=0){
   };
   // Preserve the previous index order for saved gathering orders.
   const addOre=(p,type)=>ore.push({...p,type,i:ore.length});
+  defaultBasePos=defaultRaw;
   if(normSeed>0){
     // Для случайных баз сначала добавляем ровно по 4 стартовых залежи на каждую базу (0..3, 4..7, ...).
     for(let t=0;t<size;t++)for(const [x,y,type] of fields.slice(0,4))addOre(safeOre(rawBasePoint(t,x,y),rawBasePos[t]),type);
