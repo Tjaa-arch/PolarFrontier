@@ -1,0 +1,17 @@
+{
+  "id": "./",
+  "name": "Полярный рубеж",
+  "short_name": "Рубеж",
+  "description": "Стратегия в реальном времени. Три расы и три карты для одиночной игры.",
+  "lang": "ru",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#091423",
+  "theme_color": "#081626",
+  "icons": [
+    {"src": "./icon-192.png", "type": "image/png", "sizes": "192x192"},
+    {"src": "./icon-512.png", "type": "image/png", "sizes": "512x512"}
+  ]
+}

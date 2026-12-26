@@ -1,0 +1,1452 @@
+'use strict';
+let setup={};
+let hits=[],pressed='',plan='',mapBox, helpPage=0, panelTx=null, quickSpec=null, lastSpecTap=null;
+let creativeTab=0, creativeUnitIdx=0, creativePad=null;
+const CREATIVE_UNITS=['all','scout','tank','wing','spy','healer','cruiser','escort','drone','tower','nova','hq'];
+const safeW=()=>sw-safe.l-safe.r;
+const safeH=()=>sh-safe.t-safe.b;
+const safeCX=()=>safe.l+safeW()/2;
+const safeCY=()=>safe.t+safeH()/2;
+function withPanelScale(w,h,fn){
+  const k=Math.min(1,(safeW()-16)/w,(safeH()-16)/h);
+  const cx=safeCX(),cy=safeCY();
+  const prev=panelTx;
+  panelTx={k,cx,cy,ox:sw/2,oy:sh/2};
+  c.save();
+  c.translate(cx,cy);c.scale(k,k);c.translate(-sw/2,-sh/2);
+  try{fn();}
+  finally{c.restore();panelTx=prev;}
+}
+function zone(id,x,y,w,h,act){
+  if(panelTx){
+    const {k,cx,cy,ox,oy}=panelTx;
+    x=cx+(x-ox)*k;y=cy+(y-oy)*k;w*=k;h*=k;
+  }
+  hits.push({id,x,y,w,h,act});
+}
+function hit(p){
+  for(let i=hits.length-1;i>=0;i--){
+    const r=hits[i]; if(p.x>=r.x&&p.y>=r.y&&p.x<=r.x+r.w&&p.y<=r.y+r.h)return r;
+  }
+  return null;
+}
+function grad(y,h,...cols){
+  const g=c.createLinearGradient(0,y,0,y+h);
+  cols.forEach((col,i)=>g.addColorStop(i/(cols.length-1),col));
+  return g;
+}
+function plate(x,y,w,h,bg,edge='#405974',cut=6,lw=1){
+  poly([x+cut,y,x+w-cut,y,x+w,y+cut,x+w,y+h-cut,x+w-cut,y+h,x+cut,y+h,x,y+h-cut,x,y+cut],bg,edge,lw);
+}
+function stud(x,y){
+  fill(x-2,y-2,4,5,'#405366');fill(x-2,y-2,4,4,'#060e1b');fill(x-1,y-1,2,2,'#294158');
+}
+function emblem(x,y,r=1){
+  c.save();c.translate(x,y);c.scale(r,r);
+  poly([-21,12,-4,-15,2,-6,-2,1,-5,-4,-15,12],WHITE);
+  poly([-10,12,7,-14,23,12,12,12,7,3,4,8,6,12],CYAN);
+  poly([-20,15,21,15,18,18,-17,18], '#4488b5');
+  poly([-16,-10,-14,-14,-12,-10,-8,-8,-12,-7,-14,-3,-16,-7,-20,-8],GOLD);
+  c.restore();
+}
+function gem(t,x,y,s=1){
+  c.save();c.translate(x,y);c.scale(s,s);
+  if(t===0){
+    poly([-11,3,-6,-6,0,-7,6,-12,11,-4,6,7,-4,11],'#0087d8','#3cfaff',1.2);
+    poly([-5,9,1,-6,6,-12,4,-3],'#ecffff');
+    poly([-5,9,4,-3,11,-4],'#00edfa');
+    poly([-5,9,-11,3,-6,-6,-4,-1],'#44e3ff');
+    poly([-6,-6,0,-7,-4,-1],WHITE);
+    poly([6,-12,11,-4,4,-3],'#72ffff');
+  }else if(t===1){
+    poly([-10,-5,-1,-11,9,-7,11,4,2,11,-9,6],'#ed680a','#ffdf68',1);
+    poly([-10,-5,-1,-11,9,-7,3,-2,-4,-1],'#ffe877');
+    poly([-10,-5,-4,-1,-2,5,-9,6],'#ffb324');
+    poly([-2,5,3,-2,9,-7,11,4,2,11],'#ff8e00');
+    poly([-4,-1,3,-2,6,4,-2,5],'#ffca29');
+    line(-9,-5,-1,-10,WHITE,1.4);
+  }else{
+    poly([-12,0,0,-8,12,0,12,5,0,-3,-12,5],WHITE);
+    poly([-12,7,0,-1,12,7,12,12,0,4,-12,12],'#9cafff');
+    poly([-3,-11,0,-14,3,-11,0,-8],'#adbfff');
+  }
+  c.restore();
+}
+function glyph(sym,x,y,col=WHITE,factor=1){
+  c.save();c.translate(x,y);c.scale(factor,factor);
+  const ln=(a,b,d,e,t=2)=>line(a,b,d,e,col,t);
+  if(sym==='pause'){fill(-8,-9,5,18,col);fill(3,-9,5,18,col);}
+  if(sym==='time'){oval(0,0,9,9,null,col,1.8);ln(0,-5,0,0);ln(0,0,4,3);}
+  if(sym==='speed'){
+    for(const j of [-9,0])poly([j,-6,j+8,0,j,6],col);
+  }
+  if(sym==='army'){
+    for(const j of [-7,7])poly([j-6,6,j,-7,j+6,6,j,3],col);
+    poly([-8,10,0,-12,8,10,0,6],col,'#12283e',1.8);
+  }
+  if(sym==='base'){
+    poly([-12,9,-12,-3,-8,-5,-8,-9,-5,-9,-5,-4,0,-9,7,-3,7,-8,11,-8,11,9,4,9,4,2,-4,2,-4,9],col);
+    ln(-13,12,12,12); ln(0,-8,0,-14,1.7);
+  }
+  if(sym==='close'){ln(-7,-7,7,7,2.8);ln(-7,7,7,-7,2.8);}
+  if(sym==='yes'){ln(-10,0,-3,7,3);ln(-4,7,10,-7,3);}
+  if(sym==='target'){
+    oval(0,0,9,9,null,col,2);
+    for(const s of [-1,1]){ln(0,s*5,0,s*14);ln(s*5,0,s*14,0);}
+    fill(-1.5,-1.5,3,3,col);
+  }
+  if(sym==='advance'){
+    for(let i=-1;i<=1;i++)poly([i*9-3,6,i*9-3,-3,i*9-6,-3,i*9,-10,i*9+6,-3,i*9+3,-3,i*9+3,6],col);
+  }
+  if(sym==='hold'){
+    poly([-10,-8,0,-12,10,-8,9,3,0,12,-9,3],null,col,2);
+    fill(-4,-4,8,8,col);
+  }
+  if(sym==='return'){
+    poly([-13,-3,-3,-12,-3,-6,8,-6,12,-1,12,9,6,9,6,2,4,0,-3,0,-3,6],col);
+  }
+  if(sym==='rally'){
+    ln(-7,-12,-7,12);poly([-6,-11,12,-7,-6,0],col);ln(-12,12,-1,12);
+  }
+  if(sym==='build'){
+    poly([-11,10,-8,13,5,0,10,0,14,-6,8,-2,5,-5,10,-11,3,-10,0,-5,0,-1],col);
+    ln(-10,-9,-4,-3,3);ln(4,5,10,11,4);ln(-13,-6,-7,-12,4);
+  }
+  if(sym==='cloak'||sym==='uncloak'){
+    poly([-14,0,-7,-7,0,-9,7,-7,14,0,7,7,0,9,-7,7],null,col,2);
+    oval(0,0,4.5,4.5,col);
+    if(sym==='cloak'){ln(-11,12,11,-12,3);}
+  }
+  if(sym==='burrow'){
+    ln(-12,0,-5,0);ln(5,0,12,0);ln(0,-12,0,11,3);
+    poly([-8,4,0,14,8,4],col);
+    for(let i=0;i<3;i++){ln(-13+i*3,4+i*3,-11+i*3,4+i*3);ln(13-i*3,4+i*3,11-i*3,4+i*3);}
+  }
+  if(sym==='radar'||sym==='sense'){
+    for(const r of [7,13])oval(0,0,r,r,null,col,1.65);
+    poly([0,0,0,-12,8,-9],col+'66');ln(0,0,9,-10,2.2);
+    oval(-6,5,2,2,col);oval(5,-2,2.2,2.2,col);
+  }
+  if(sym==='guard'||sym==='counter'){
+    poly([-11,-10,0,-13,11,-10,10,2,7,8,0,13,-7,8,-10,2],col+'22',col,2);
+    if(sym==='guard'){ln(0,-8,0,7);ln(-5,-2,5,-2);}
+    else poly([1,-10,-7,1,-1,1,-3,9,7,-3,1,-3],col);
+  }
+  if(sym==='cannon'){
+    for(const d of [-1,1]){ln(-11,6*d,1,6*d,2.4);ln(-10,6*d,-13,2*d,2);}
+    ln(-9,0,12,0,3);poly([5,-5,15,0,5,5],col);
+    ln(5,-9,10,-13);ln(5,9,10,13);
+  }
+  if(sym==='fear'){
+    poly([-13,-10,-5,-6,-5,6,-13,10,-10,2,-10,-2],col);
+    for(const r of [6,11,16]){
+      c.beginPath();c.arc(-5,0,r,-.87,.87);c.lineWidth=2.2;c.strokeStyle=col;c.stroke();
+    }
+  }
+  if(sym==='pulse'){
+    for(const r of [5,11])oval(0,0,r,r,null,col,1.8);
+    ln(-17,0,-8,0);ln(8,0,17,0);ln(0,-17,0,-8);ln(0,8,0,17);
+  }
+  if(sym==='tech'){
+    ln(-6,-11,6,-11);ln(-3,-11,-3,-3);ln(3,-11,3,-3);
+    poly([-3,-3,-11,10,11,10,3,-3],null,col,2);poly([-6,3,-9,8,9,8,6,3],col);
+  }
+  if(sym==='hangar'){
+    poly([-14,10,-14,-5,0,-12,14,-5,14,10,10,10,10,-3,0,-8,-10,-3,-10,10],col);
+    poly([-7,9,0,-3,7,9,0,6],col);
+  }
+  if(sym==='convert'||sym==='jam'){
+    oval(0,0,7,7,null,col,2);ln(-11,0,11,0);ln(0,-11,0,11);
+    if(sym==='jam')ln(-11,12,11,-12,3);
+    else {ln(5,-6,11,0);ln(5,6,11,0);}
+  }
+  if(sym==='illusion'){
+    for(const j of [-4,4])poly([j-8,0,j,-11,j+8,0,j,11],null,col,2);
+  }
+  if(sym==='hypno'){
+    for(const r of [3,7,12])oval(0,0,r,r,null,col,1.8);
+  }
+  if(sym==='infect'){
+    for(let i=0;i<6;i++){
+      const a=i*TAU/6;ln(0,0,11*Math.cos(a),11*Math.sin(a));oval(11*Math.cos(a),11*Math.sin(a),2.6,2.6,col);
+    }
+    oval(0,0,6,6,col);
+  }
+  if(sym==='blood'){
+    poly([0,-14,9,2,8,8,3,12,-3,12,-8,8,-9,2],col);
+    line(-5,4,5,4,'#123642',2);line(0,-1,0,9,'#123642',2);
+  }
+  if(sym==='fix'){
+    poly([-3,-12,3,-12,3,-3,12,-3,12,3,3,3,3,12,-3,12,-3,3,-12,3,-12,-3,-3,-3],col);
+  }
+  c.restore();
+}
+function btn(id,x,y,w,h,fn,tint='',small=false){
+  if(y<12&&(id==='speed'||id==='pause'||id==='lan'||id==='creative'))zone(id,x-3,0,w+8,52,fn);
+  else if(id==='home'||id==='army')zone(id,x-4,y-3,w+9,h+6,fn);
+  else zone(id,x,y,w,h,fn);
+  const active=pressed===id;
+  const edge=tint||'#516b85';
+  const bg=active?'#316080':tint===CYAN?grad(y,h,'#124964','#0b253b'):tint===RED?grad(y,h,'#612f36','#291c2b'):
+    tint===GOLD?grad(y,h,'#5a4318','#2a1f0d'):tint===LIME?grad(y,h,'#194f39','#0d271f'):grad(y,h,'#253b54','#122236','#101d31');
+  plate(x-1,y-1,w+2,h+3,'#020a14','#020810',small?4:7);
+  plate(x,y,w,h,bg,edge,small?4:6);
+  line(x+6,y+1,x+w-6,y+1,active?WHITE:'#92c3df4d');
+  if(active)plate(x+1,y+1,w-2,h-2,'#57dfff22',CYAN,5);
+}
+function diffTierColor(lv){
+  return ['#7be8ff','#70f7a4','#ffca65','#ff7165'][clamp(lv|0,0,3)];
+}
+// Draws difficulty name with a small right-side numeric difficulty badge (1..4).
+function diffLabel(lv,x,y,size=15.5,col=WHITE,align='right',maxW=96){
+  const idx=clamp(lv|0,0,LEVELS.length-1);
+  const name=LEVELS[idx],num=String(idx+1),bCol=diffTierColor(idx);
+  const bw=Math.round(size*.96),bh=Math.round(size*1.02),gap=4;
+  const textMax=Math.max(36,maxW-bw-gap);
+  c.font=size+'px Russo, sans-serif';
+  const tw=Math.min(textMax,c.measureText(name).width);
+  const total=tw+gap+bw;
+  const startX=align==='right'?x-total:align==='center'?x-total/2:x;
+  label(name,startX,y,size,col,'left','Russo',textMax);
+  const bx=startX+tw+gap,by=y-bh/2-0.5;
+  plate(bx,by,bw,bh,'#061322',bCol,3,1.1);
+  label(num,bx+bw/2,y,Math.max(10,Math.round(size*.73)),bCol,'center','Russo',bw-2);
+}
+function timer(seconds){
+  const n=Math.floor(seconds);
+  return String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
+}
+function topBar(){
+  const sl=safe.l,sr=safe.r,rt=sw-sr;
+  zone('top',0,0,sw,52,null);
+  fill(0,0,sw,53,'#020912');
+  fill(0,0,sw,50,grad(0,50,'#1d3046','#101e31','#091423'));
+  line(0,49,sw,49,'#45617a',2);
+  line(0,46,sw,46,'#25394b');
+  poly([0,0,265+sl,0,245+sl,49,0,49],grad(0,50,'#273e55','#12233a'),'#47708b');
+  line(268+sl,0,248+sl,49,'#050d1c',3);line(274+sl,0,254+sl,49,'#40566c',1.5);
+  const isCr=game.isCreativeOwner(me);
+  emblem(32+sl,23,.93);
+  label('ПОЛЯРНЫЙ РУБЕЖ',63+sl,15,17.5,WHITE,'left','Russo',178);
+  label(game.race(me).name+'   /   '+(lan.playing?'Сетевая игра':isCr?'Творческий  ▾':'Выбор расы  ▾'),
+    63+sl,35,14.5,isCr?GOLD:game.race(me).color,'left','Exo',171);
+  zone('setup',0,0,243+sl,48,()=>openModal(lan.playing?'pause':'level'));
+  poly([0,52,249+sl,52,232+sl,84,0,84],'#071423e8','#53687b');
+  poly([sl,52,sl+5,52,sl+5,84,sl,84],GOLD);
+  glyph('target',22+sl,67,GOLD,.65);
+  const chosen=objective()?objective().team:me,bases=enemyBases();
+  const goal=spectating()?'Режим наблюдения':bases.length>1?'Цель · '+TEAM[chosen]+'  '+(bases.indexOf(objective())+1)+'/'+bases.length+'  ›':'Уничтожьте штаб врага';
+  label(goal,40+sl,67,15.4,lan.playing&&!spectating()?PAINT[chosen]:'#fff1d6');
+  zone('objective',0,52,238+sl,33,cycleObjective);
+  const showBoth=isCr&&bridge&&safeW()>=900;
+  const showLan=bridge&&(!isCr||showBoth);
+  const supply=game.supply(me), stock=game.s.stock[me];
+  const left=266+sl, right=rt-(showBoth?348:(showLan||isCr)?277:210), step=Math.min(126,(right-left)/3), start=(right+left-3*step)/2;
+  const compact=step<98;
+  for(let i=0;i<3;i++){
+    const mid=start+(i+.5)*step;
+    if(i)line(mid-step*.5,10,mid-step*.5,40,'#40526a',1);
+    gem(i,mid-(i===2?(compact?27:31):(compact?22:25)),25,compact?.96:1.1);
+    const value=i===2?supply.used+'/'+supply.cap:stock[i];
+    label(String(value),mid+(i===2?(compact?-11:-12):(compact?-5:-5)),26,compact?18:20,i===2&&supply.used>=supply.cap?GOLD:WHITE,'left','Russo',step-(compact?36:43));
+    zone('res'+i,mid-step*.5,0,step,50,()=>isCr&&i<2?openCreative(0):toast(['Кристаллы нужны для постройки зданий и техники','Янтарь нужен для тяжёлой техники и зданий','Реактор добавляет 8 мест для техники'][i]));
+  }
+  glyph('time',rt-201,25,DIM,.88);label(timer(game.s.time),rt-185,25,16,DIM,'left','Russo');
+  if(isCr){
+    const cxBtn=showBoth?rt-346:rt-277;
+    btn('creative',cxBtn,6,64,37,()=>openCreative(),GOLD,true);
+    label('Пульт',cxBtn+32,25,15.5,GOLD,'center','Russo',58);
+  }
+  if(showLan){
+    btn('lan',rt-277,6,61,37,()=>lan.playing?lan.screen('netMenu'):lan.enter(),CYAN,true);
+    label('Сеть',rt-246.5,25,16,CYAN,'center','Exo');
+  }
+  if(!lan.playing){
+  btn('speed',rt-117,6,57,37,()=>{speed=speed===1?2:1;},'',true);
+  glyph('speed',rt-104,25,CYAN,.78);
+  label(speed+'×',rt-81,25,16,WHITE,'center','Russo');
+  }else{
+    plate(rt-118,6,58,37,'#071421',PAINT[me],5);
+    glyph('army',rt-89,25,PAINT[me],.97);
+    zone('team',rt-118,3,58,44,()=>lan.screen('netMenu'));
+  }
+  btn('pause',rt-50,6,43,37,()=>openModal('pause'),'',true);
+  if(lan.playing){for(let i=-1;i<=1;i++)fill(rt-38,24+i*6,19,2,WHITE);}
+  else glyph('pause',rt-28.5,25,WHITE,.9);
+}
+function miniMap(){
+  const sl=safe.l,x=13+sl,y=sh-111,w=163,h=98;
+  mapBox={x,y,w,h};
+  poly([0,sh-124,170+sl,sh-124,189+sl,sh-105,189+sl,sh,0,sh],grad(sh-124,124,'#344861','#122237','#0b192d'),'#698195',1.2);
+  line(4,sh-120,168+sl,sh-120,'#99c3d5');
+  plate(x-4,y-4,w+8,h+8,'#050c15','#597891',4);
+  c.save(); c.beginPath();c.rect(x,y,w,h); c.clip();
+  if(terrainImage())c.drawImage(overview,x,y,w,h);
+  fill(x,y,w,h,'#091b30a6');
+  for(const o of ore)fill(x+o.x*w/W-1,y+o.y*h/H-1,2,2,o.type?GOLD:'#46eeff');
+  for(const b of game.s.bonuses)if(b.readyAt<=game.s.time){
+    const sx=x+b.x*w/W,sy=y+b.y*h/H;
+    poly([sx-3,sy,sx,sy-3,sx+3,sy,sx,sy+3],bonusColor[b.kind],'#060923',.7);
+  }
+  for(const b of game.all){
+    if(!game.visible(b)&&(b.kind!=='hq'||b.build||b.illusion))continue;
+    const a=x+b.x*w/W,d=y+b.y*h/H;
+    const color=b.team!==me?PAINT[b.team]:isBuilding(b)?'#76f6ff':'#adff9c';
+    const r=b.kind==='hq'?3.5:isBuilding(b)?2.4:1.65;
+    fill(a-r,d-r,2*r,2*r,color);
+    if(b.kind==='hq')brackets(a,d,6,6,color,3);
+  }
+  for(const s of game.s.strikes){
+    oval(x+s.x*w/W,y+s.y*h/H,6+Math.sin(elapsed*9),6+Math.sin(elapsed*9),null,GOLD,2);
+  }
+  const pt=worldPos({x:0,y:52});
+  c.strokeStyle='#f1fcff';c.lineWidth=1.45;
+  c.strokeRect(x+pt.x/W*w,y+pt.y/H*h,w*sw/z/W,h*(sh-154)/z/H);
+  c.restore();
+  zone('map',sl,y-10,188,h+23,null);
+  for(const i of [0,1,2])fill(x+w-31+i*10,y-10,7,2,CYAN);
+  if(game.alarm>0){c.strokeStyle=RED;c.lineWidth=2;c.strokeRect(x-1,y-1,w+2,h+2);}
+}
+function iconSprite(k,x,y,size,race=game.s.races[me]){
+  const im=sprite(k,me,race);
+  if(units[k].building){
+    const m=size/Math.max(im.width,im.height);
+    c.drawImage(im,x-im.width*m/2,y-im.height*m/2,im.width*m,im.height*m);
+  }else{
+    const q=size/({scout:24,wing:32,tank:32,drone:19,spy:22,cruiser:70,healer:race?31:43,escort:21}[k]);
+    imageUnit(k,me,7,x,y,q,race);
+  }
+}
+function typeStatus(e){
+  if(e.build)return 'Стройка · '+Math.ceil(e.build)+' с';
+  if(e.queue.length)return 'В очереди · '+e.queue.length;
+  if(e.kind==='hq')return e.rally?ore[e.rally.node]?MINE_NAMES[ore[e.rally.node].type]:'Сбор назначен':'Командный центр';
+  if(e.kind==='nova')return e.cooldown>0?'Заряд · '+Math.ceil(e.cooldown)+' с':'Готова к удару';
+  if(e.kind==='relay')return '+8 к лимиту';
+  if(e.kind==='tower')return 'Автооборона';
+  if(e.kind==='factory')return e.rally?'Сбор назначен':'Производство';
+  if(e.order==='gather')return MINE_NAMES[ore[e.mine].type];
+  if(e.target)return 'Огонь по цели';
+  if(e.order==='hold')return 'Оборона';
+  if(e.goal)return 'В пути';
+  return 'В ожидании';
+}
+function castTitle(c){
+  if(!c)return '';
+  if(c.type==='cannon')return 'Энергопушка';
+  if(c.type==='field')return 'Поле';
+  if(c.type==='hq')return 'Штаб';
+  if(c.type==='repairSpot')return 'Ремонт';
+  if(c.type==='skill'&&skills[c.key])return skills[c.key].name;
+  return 'Умение';
+}
+function specialStatus(e){
+  const left=at=>Math.ceil(at-game.s.time)+' с';
+  if(e.fearUntil>game.s.time)return 'Страх · '+left(e.fearUntil);
+  if(e.illusion)return 'Иллюзия · '+left(e.until);
+  if(e.cast)return 'В пути · '+castTitle(e.cast);
+  if(e.buried)return 'Под землёй · '+Math.floor(e.energy)+'%';
+  if(e.charge)return 'Зарядка · '+Math.max(0,e.charge.at-game.s.time).toFixed(1)+' с';
+  if(e.hypnosis)return 'Гипноз · '+left(e.hypnosis.at);
+  if(e.infection)return 'Заражение · '+left(e.infection.at);
+  if(e.jammedUntil>game.s.time)return 'Помехи · '+left(e.jammedUntil);
+  if(e.capturedNova)return 'Контрудар готов';
+  if(e.study)return (e.study.key==='guard'?GUARD.names[e.race]:researchTypes[e.study.key])+' · '+Math.ceil(e.study.remaining)+' с';
+  if(e.guard)return ['Ловушка · 20%','Энергощит · '+Math.floor(e.guardEnergy||0)+'%','Отражение · 30%'][e.race];
+  if(isBuilding(e)&&e.hp<game.maxHP(e)&&!e.build)return 'Нужен ремонт';
+  if(e.repair)return 'Авторемонт';
+  if(e.kind==='cruiser'&&e.race===2)return 'Рой '+game.fleet(e).length+'/15 · Радиус '+game.swarmRadius(e);
+  if(isTitan(e)||e.radar)return (e.radar?'Радар · ':'Энергия · ')+Math.floor(e.energy)+'%';
+  if(e.kind==='healer'&&e.race)return e.race===1?'Энергия · '+Math.floor(e.energy)+'%':'Переливание · 95';
+  if(e.kind==='cruiser'&&e.race)return (e.race===2?'Рой · ':'Звено · ')+game.fleet(e).length+(e.race===2?' / 15':' / 10');
+  if(e.buff&&e.kind!=='spy')return buffs[e.buff];
+  if(e.race!==game.s.races[me]&&e.kind!=='spy')return RACES[e.race].name;
+  return '';
+}
+function infoPanel(group,x,y,w){
+  const e=group[0], multi=group.length>1;
+  if(!e)return;
+  const small=w<195, icon=small?54:66;
+  const cx=x+icon/2, cy=y+45, tx=x+icon+12, tw=w-icon-20;
+  zone('selected',x,y,w,90,()=>centerOn(e));
+  plate(x,y+45-icon/2,icon,icon,grad(y,90,'#14283c','#071324'),'#537797',6);
+  for(let j=1;j<=4;j++){
+    const a=icon*j/5;
+    line(x+4,y+45-icon/2+a,x+icon-4,y+45-icon/2+a,'#294566',.5);
+    line(x+a,y+49-icon/2,x+a,y+41+icon/2,'#294566',.5);
+  }
+  glow(cx,cy,icon*.52,'#176d9b',.44);
+  if(!multi)iconSprite(e.kind,cx,cy,icon-7,e.race);
+  else glyph('army',cx,cy,CYAN,1.65);
+  brackets(cx,cy,icon*.5-2,icon*.5-2,'#64dfff',6,1.3);
+  label(multi?'Отряд × '+group.length:game.name(e.kind,me,e.race),tx,y+19,20,WHITE,'left','Russo',tw);
+  const hp=group.reduce((s,b)=>s+Math.ceil(b.hp),0), max=group.reduce((s,b)=>s+game.maxHP(b),0);
+  const color=hp/max>.5?LIME:hp/max>.25?GOLD:RED;
+  fill(tx,y+37,tw,7,'#050e17');fill(tx,y+37,tw*hp/max,7,color);
+  for(let j=1;j<12;j++)fill(tx+Math.floor(tw*j/12),y+37,1,7,'#081a31');
+  label(hp+' / '+max,tx,y+56,14,color,'left','Exo',tw);
+  const spies=group.filter(q=>q.kind==='spy');
+  const maxShield=group.reduce((n,b)=>n+game.armor(b),0);
+  const detail=multi?'':specialStatus(e);
+  if(detail){
+    label(detail,tx,y+75,14,e.illusion?'#edbaff':CYAN,'left','Exo',tw);
+    const fraction=e.guardEnergy!==undefined?e.guardEnergy/100:e.energy===undefined?maxShield?(e.shield||0)/maxShield:0:e.energy/100;
+    if(fraction)fill(tx,y+85,tw*fraction,3,e.energy===undefined?CYAN:'#df88ff');
+  }else if(spies.length===group.length){
+    const power=Math.min(...spies.map(q=>q.energy));
+    label((spies.every(q=>q.cloaked)?'Скрыт · ':'Энергия · ')+Math.floor(power)+'%',tx,y+75,14,'#ebb3ff','left','Exo',tw);
+    fill(tx,y+85,tw,3,'#070e1a');fill(tx,y+85,tw*power/100,3,'#df88ff');
+  }else if(maxShield){
+    const shield=group.reduce((n,b)=>n+(b.shield||0),0);
+    label('Щит '+Math.ceil(shield)+' / '+maxShield,tx,y+75,14,CYAN,'left','Exo',tw);
+    fill(tx,y+85,tw,3,'#070e1a');fill(tx,y+85,tw*shield/maxShield,3,CYAN);
+  }else label(multi?'Боевая группа':typeStatus(e),tx,y+76,14,DIM,'left','Exo',tw);
+}
+function showCost(cost,x,y,width){
+  const full=cost[1]>0;
+  const step=49;
+  c.save();c.translate(x,y);c.scale(Math.min(1,width/(full?94:46)),1);x=y=0;
+  for(let j=0;j<(full?2:1);j++){
+    const px=x+(full?(j-.5)*step:0);
+    gem(j,px-(cost[j]>=100?13:10),y,.5);
+    label(String(cost[j]),px+6,y,13.5,game.s.stock[me][j]>=cost[j]?j?GOLD:CYAN:RED,'center','Exo');
+  }
+  c.restore();
+}
+function actions(group){
+  const e=group[0];
+  if(mode==='creativePlace'){
+    const cr=game.s.creative||{};
+    return [
+      {sym:'tech',name:'Пульт',color:GOLD,fn:()=>openCreative(creativeTab)},
+      {sym:'army',name:cr.placeTeam?'Врагу':'Себе',color:cr.placeTeam?RED:CYAN,fn:()=>{cr.placeTeam=cr.placeTeam?0:1;}},
+      {sym:'close',name:'Готово',fn:()=>clearMode(),color:RED}
+    ];
+  }
+  if(['place','rally','advance','strike','skill','cannon','field','repair'].includes(mode)){
+    const cancel={sym:'close',name:'Отмена',fn:()=>clearMode(),color:RED};
+    if(e&&group.length===1&&mode==='skill'&&e.kind==='spy'&&e.race===1){
+      const alt=plan==='hypno'?'illusion':'hypno',info=skills[alt];
+      if(e.skillCD<=0&&e.energy>=info.energy){
+        return [{sym:alt,name:info.name,color:alt==='hypno'?'#ee99ff':'#70deff',fn:()=>{
+          const keep=quickSpec;setMode('skill',alt);quickSpec=keep;
+        }},cancel];
+      }
+    }
+    if(e&&group.length===1&&mode==='field'&&e.kind==='healer'&&e.race===1){
+      return [{sym:'fix',name:'Здесь',color:LIME,fn:()=>{
+        const err=issue('support',[e]);if(err)warn(err);else{clearMode();audio.play('ready');}
+      }},cancel];
+    }
+    if(e&&group.length===1&&mode==='repair'&&e.kind==='healer'&&e.race===0&&game.fearLeft(me)<=0){
+      return [{sym:'fear',name:'Рёв',color:GOLD,fn:()=>{
+        const err=issue('fear',[e]);if(err)warn(err);else clearMode();
+      }},cancel];
+    }
+    return [cancel];
+  }
+  if(!e||e.build)return [];
+  const make=k=>({k,name:game.name(k,me,e.race),fn:()=>startAction(e,k)});
+  const rally={sym:'rally',name:'Сбор',fn:()=>setMode('rally')};
+  const sheet=(sym,name)=>({sym,name,fn:()=>{banner=null;setMode(sym);},color:CYAN});
+  const build=sheet('build','Строить');
+  const hold={sym:'hold',name:'Стоять',fn:()=>{issue('hold',group);toast('Удерживать позицию');}};
+  const retreat={sym:'return',name:'К базе',fn:()=>{
+    const h=game.hq(me,e);if(h)send(group,'move',game.nav.free(point(h.x,h.y+57),h));
+  }};
+  const advance={sym:'advance',name:'Вперёд',fn:()=>setMode('advance')};
+  const support=name=>({sym:'fix',name,color:LIME,fn:()=>{
+    if(e.kind==='healer'&&e.race===1){
+      const zeroCD=game.isCreative(me)&&game.abilityCD(e,20,20)<=.05;
+      if(!zeroCD&&e.fieldUntil>game.s.time){warn('Поле уже активно');return;}
+      if(!zeroCD&&e.energy<60){warn('Для поля нужно 60 энергии');return;}
+      const nearby=game.all.some(u=>u.team===me&&u.hp>0&&!u.illusion&&!u.build&&dist(u,e)<=FIELD_RADIUS&&
+        (u.hp<game.maxHP(u)||(u!==e&&u.energy<100)));
+      if(!nearby){banner=null;setMode('field');return;}
+    }
+    const err=issue('support',[e]);if(err)warn(err);
+  }});
+  const radar={sym:'radar',name:e.radar?'Откл.':'Радар',color:e.radar?LIME:CYAN,fn:()=>{
+    const err=issue('radar',[e]);if(err)warn(err);
+  }};
+  const skill=key=>{
+    const info=skills[key],busy=e.skillCD>0;
+    return {sym:key,name:busy?Math.ceil(e.skillCD)+' с':info.name,color:busy?DIM:key==='blood'?LIME:'#efbaff',fn:()=>{
+      if(e.skillCD>0){warn('Перезарядка · '+Math.ceil(e.skillCD)+' с');return;}
+      if(info.energy>e.energy){warn('Нужно энергии · '+info.energy);return;}
+      banner=null;setMode('skill',key);
+    }};
+  };
+  if(group.length===1&&e.illusion)return isBuilding(e)?[]:isArmy(e)?[hold,retreat]:[retreat];
+  if(e.kind==='factory')return [...['scout','tank','wing'].map(make),sheet('hangar','Ангар'),rally];
+  if(e.kind==='hq'){
+    const counter={sym:'counter',name:'Ответить',color:GOLD,fn:()=>{banner=null;setMode('strike');}};
+    return [make('drone'),rally,build,e.capturedNova?counter:make('nova'),sheet('tech',e.study?Math.ceil(e.study.remaining)+' с':'Наука')];
+  }
+  if(e.kind==='drone'){
+    const stop={sym:'hold',name:'Стоп',fn:()=>issue('idle',[e])};
+    return [stop,make('hq'),build,...(e.race===0?[support(e.repair?'Выкл.':'Ремонт'),skill('convert')]:[make('nova')])];
+  }
+  if(e.kind==='nova')return [{sym:'target',name:e.cooldown>0?'Заряд · '+Math.ceil(e.cooldown)+' с':'Нанести удар',color:RED,
+    fn:()=>{if(e.cooldown>0)warn('Орудие перезаряжается');else setMode('strike');}},build];
+  if(e.kind==='relay'&&e.race===1)return [{sym:'pulse',name:e.cooldown>0?Math.ceil(e.cooldown)+' с':'Импульс',color:CYAN,
+    fn:()=>{const err=issue('pulse',[e]);if(err)warn(err);}},build];
+  if(group.length===1&&e.kind==='healer'){
+    if(!e.race){
+      const cd=Math.ceil(game.fearLeft(me));
+      return [support(e.repair?'Выкл.':'Ремонт'),{sym:'fear',name:cd?cd+' с':'Рёв',color:cd?DIM:GOLD,
+        fn:()=>{const err=issue('fear',[e]);if(err)warn(err);}},hold,retreat];
+    }
+    const field=e.fieldUntil>game.s.time?'Поле · '+Math.ceil(e.fieldUntil-game.s.time)+' с':'Поле · 60';
+    return [...(e.race===1?[support(field),radar]:[skill('blood')]),hold,retreat];
+  }
+  if(group.every(b=>b.kind==='spy'&&!b.illusion)){
+    const on=!group.every(b=>b.cloaked);
+    const toggle={sym:on?'cloak':'uncloak',name:on?'Скрыться':'Проявиться',color:'#e299ff',fn:()=>{
+      const err=issue('cloak',group,{on});if(err)warn(err);
+    }};
+    const abilities=group.length===1?[['jam'],['hypno','illusion'],['infect']][e.race].map(skill):[advance];
+    if(group.every(u=>u.race===2)){
+      const dig=!group.every(u=>u.buried);
+      const burrow={sym:'burrow',name:dig?'Закопаться':'Вылезти',color:LIME,fn:()=>{
+        const err=issue('burrow',group,{on:dig});if(err)warn(err);
+      }};
+      if(!dig)return [burrow];
+      abilities.push(burrow);
+    }
+    return [toggle,...abilities,hold,retreat];
+  }
+  if(group.length===1&&isTitan(e)){
+    const zeroCD=game.isCreative(me)&&game.abilityCD(e,25,25)<=.05;
+    return [
+      radar,
+      {sym:'cannon',name:e.charge?Math.max(0,e.charge.at-game.s.time).toFixed(1)+' с':'Энергопушка',
+        color:!zeroCD&&e.energy<100?DIM:GOLD,fn:()=>{
+          if(!zeroCD&&e.energy<100){warn('Для выстрела нужно 100 энергии');return;}
+          if(e.radar)issue('radar',[e]);
+          banner=null;setMode('cannon');
+      }},
+      {sym:'target',name:'Штурм',color:RED,fn:assault},hold,retreat
+    ];
+  }
+  const active=Math.ceil((e.senseUntil||0)-game.s.time-1e-7),recover=Math.ceil((e.senseReady||0)-game.s.time-1e-7);
+  if(isArmy(e))return [
+    ...(group.length===1&&e.kind==='cruiser'&&e.race===2?[{
+      sym:'sense',name:active>0?'Поиск '+active+' с':recover>0?'Ждать '+recover+' с':'Чутьё',
+      color:active>0?LIME:recover>0?DIM:GOLD,fn:()=>{
+        const err=issue('sense',[e]);if(err)warn(err);
+      }}]:[]),
+    ...(group.length===1&&e.kind==='cruiser'&&e.race===1?[make('escort')]:[]),
+    {sym:'target',name:'Штурм',color:RED,fn:assault},advance,hold,retreat
+  ];
+  return [build,make('hq'),make('nova')];
+}
+function bottomBar(){
+  const sl=safe.l,sr=safe.r,rt=sw-sr,aw=safeW();
+  const y=sh-100,qw=clamp(aw*.123,100,148);
+  const group=view(),e=group[0];
+  const iw=clamp(aw*.251,180,305), split=202+sl+iw;
+  zone('bottom',0,y,sw,100,null);
+  fill(0,y-4,sw,104,'#040a11');fill(0,y,sw,100,grad(y,100,'#21344a','#101e31','#0e1b2b'));
+  fill(0,y,sw,3,'#405977');fill(0,y,sw,1,'#8ea8bc');fill(0,y+96,sw,4,'#070e1c');
+  for(const x of [split-3,rt-qw-12]){
+    line(x,y+3,x,sh-5,'#030a11',3);line(x+2,y+3,x+2,sh-5,'#374c61');
+    stud(x,y+10);stud(x,y+88);
+  }
+  miniMap();
+  if(spectating()){
+    label('Ваш штаб уничтожен',213+sl,y+31,20,WHITE,'left','Russo');
+    label('Можно наблюдать за боем до победы одной из команд.',213+sl,y+65,16,DIM,'left','Exo',aw-404);
+    btn('menu',rt-170,y+23,150,54,()=>lan.screen('netMenu'),CYAN);
+    label('Меню',rt-95,y+50,19,CYAN,'center');
+    return;
+  }
+  infoPanel(group,200+sl,y+5,iw-7);
+  const options=actions(group), total=rt-qw-34-split;
+  const gap=7, step=(total+gap)/options.length;
+  if(['build','hangar','tech'].includes(mode))return;
+  if(mode||!options.length){
+    const cr=game.s.creative||{},pt=cr.placeTeam||0,pr=validRace(cr.placeRace)?cr.placeRace:game.s.races[pt];
+    const hint=mode==='creativePlace'?'Мгновенно · '+game.name(plan,pt,pr):
+      mode==='cannon'?'Энергопушка':mode==='field'?'Поле лечения':mode==='repair'?'Ремонт':
+      mode==='skill'?skills[plan].name:mode==='strike'?(e?.kind==='hq'?'Ответный удар':'Удар «Новы»'):
+      mode==='place'?units[plan].name:mode==='rally'?'Точка сбора':mode==='advance'?'Наступление':
+      e?.illusion?'Иллюзия':'Идёт стройка';
+    const sub=mode==='creativePlace'?'Касайтесь карты для установки ('+(pt?'Врагу':'Себе')+' · '+RACES[pr].name+')':
+      mode==='cannon'?'Коснитесь врага (вне радиуса — подойдёт сам)':
+      mode==='field'?'Коснитесь союзника или точки на карте':
+      mode==='repair'?'Коснитесь повреждённого союзника или здания':
+      mode==='skill'?skills[plan].desc+' · вне круга подойдёт сам':
+      mode==='strike'?'Коснитесь видимого здания врага':mode==='place'?
+      plan==='hq'?'Коснитесь места (далеко — дрон подойдёт сам)':'Коснитесь свободного места у базы':
+      mode==='rally'&&e.kind==='hq'?'Выберите залежь или точку на земле':mode?'Коснитесь точки на карте':
+      e?.illusion?'Ложная цель':e?'До готовности '+Math.ceil(e.build)+' с':'Выберите здание или технику';
+    const textW=Math.max(120,total-(mode?options.length*85+22:110));
+    label(hint,split+16,y+35,21,CYAN,'left','Russo',textW);
+    label(sub,split+16,y+65,16,DIM,'left','Exo',textW);
+  }
+  for(let i=0;i<options.length;i++){
+    const a=options[i],w=mode?78:step-gap;
+    const x=mode?split+7+total-w*(options.length-i)-gap*(options.length-1-i):split+8+step*i,cx=x+w/2;
+    btn('act-'+(a.k||a.sym),x,y+10,w,80,a.fn,a.color);
+    if(a.k){
+      const k=a.k;
+      iconSprite(k,cx,y+30,k==='drone'?31:k==='relay'?36:Math.min(40,w-4),e.race);
+      label(a.name,cx,y+56,14.5,WHITE,'center','Exo',w-5);
+      showCost(stats(k,e.race).cost,cx,y+75,w-2);
+      const count=e.queue.filter(it=>it===k).length;
+      if(count){
+        oval(x+w-11,y+21,10,10,CYAN);
+        label(count,x+w-11,y+21,12,'#071020','center','Russo');
+      }
+    }else{
+      glyph(a.sym,cx,y+38,a.color||'#92dcff',1.15);
+      label(a.name,cx,y+69,15.5,WHITE,'center','Exo',w-3);
+    }
+  }
+  const sx=rt-qw-2;
+  for(let i=0;i<2;i++){
+    const by=y+8+i*45, army=game.side(me).filter(isArmy);
+    btn(i?'army':'home',sx,by,qw-7,39,i?selectAll:home,i?CYAN:'',true);
+    glyph(i?'army':'base',sx+21,by+19,i?CYAN:WHITE,.81);
+    label(i?'Армия '+army.length:'Штаб'+(game.bases(me).length>1?' × '+game.bases(me).length:''),sx+40,by+20,15.5,WHITE,'left','Exo',qw-50);
+  }
+  if(group.length===1&&!mode&&!e.illusion&&['wing','scout','tank','cruiser'].includes(e.kind)){
+    const a=stats(e.kind,e.race),left=194+sl,width=Math.min(split-left-4,282),bar=y-30;
+    const power=Math.round(game.attackPower(e)*10)/10;
+    plate(left,bar,width,27,'#061225ec','#52748e',5);
+    glyph('target',left+16,bar+13,GOLD,.59);
+    label(String(power),left+32,bar+14,14,WHITE,'left','Exo',width*.19);
+    glyph('time',left+width*.4,bar+13,CYAN,.71);
+    label(String(a.reload).replace('.',',')+' с',left+width*.4+14,bar+14,14,WHITE,'left','Exo',width*.26);
+    gem(2,left+width-45,bar+14,.58);
+    label(String(a.supply),left+width-28,bar+14,14,WHITE);
+    if(a.shieldBonus){
+      const bx=left+width+5,bw=Math.min(202,Math.max(110,rt-bx-6));
+      plate(bx,bar,bw,27,'#0a2441f5','#41bde3',5);
+      glyph('guard',bx+16,bar+13,CYAN,.67);
+      label('Плазма  +'+Math.round(a.shieldBonus*100)+'% по щитам',bx+32,bar+14,14,CYAN,'left','Exo',bw-41);
+    }
+  }
+  if(e&&e.queue.length&&!mode){
+    const x=split+6,yy=y-41, w=Math.min(total,335), first=e.queue[0];
+    plate(x,yy,w,38,'#0b182aef','#5b7890',6);
+    for(let i=0;i<e.queue.length;i++)iconSprite(e.queue[i],x+20+Math.min(35,(w-116)/Math.max(1,e.queue.length-1))*i,yy+17,Math.min(28,(w-90)/e.queue.length),e.race);
+    fill(x+7,yy+32,(w-58)*e.prod/stats(first,e.race).time,3,CYAN);
+    label(Math.ceil(stats(first,e.race).time-e.prod)+' с',x+w-58,yy+17,15,CYAN,'right');
+    zone('queue',x,yy,w,39,null);
+    btn('cancelOrder',x+w-42,yy+2,39,33,()=>{issue('cancel',[e]);toast('Последний заказ отменён');},'',true);
+    glyph('close',x+w-22,yy+18,RED,.78);
+  }
+}
+function modalView(){
+  if(modal==='level'){withPanelScale(734,460,raceMenu);return;}
+  if(modal==='creative'){withPanelScale(742,472,creativeMenu);return;}
+  if(['lan','join','lobby','connecting','netMenu','leave'].includes(modal)){
+    hits=[];zone('shade',0,0,sw,sh,null);fill(0,0,sw,sh,'#020c1ccc');
+    withPanelScale(modal==='lobby'?732:596,modal==='lobby'?460:432,networkMenu);return;
+  }
+  const help=modal==='help';
+  const w=help?624:500,h=help?432:modal==='pause'?434:390;
+  hits=[];zone('shade',0,0,sw,sh,null);
+  fill(0,0,sw,sh,'#020c1ccc');
+  withPanelScale(w+8,h+8,()=>{
+  const x=sw/2,y=sh/2,l=x-w/2,t=y-h/2;
+  plate(l-4,t-4,w+8,h+8,'#050d1c','#30465c',20,3);
+  plate(l,t,w,h,grad(t,h,'#1c334c','#0a192b'),'#6889a0',18,1.4);
+  line(x-76,t,x+76,t,CYAN,3);
+  const title={pause:'Пауза',help:'Управление',level:'Новая игра',win:'Победа',lose:'Поражение'}[modal];
+  const col=modal==='lose'?RED:CYAN;
+  emblem(x,t+39,1.03);label(title.toUpperCase(),x,t+85,30,col,'center','Russo');
+  const action=(id,str,cy,fn,lit=false,x0=x-167,bw=334,hh=48)=>{
+    btn(id,x0,cy-hh/2,bw,hh,fn,lit?CYAN:'');
+    label(str,x0+bw/2,cy+1,18.5,lit?CYAN:WHITE,'center','Exo',bw-16);
+  };
+  if(help){
+    const pages=[
+      [
+        ['Цель','Уничтожьте все готовые штабы противника.'],
+        ['Камера','Сдвигайте карту пальцем. Щипок меняет масштаб.'],
+        ['Выбор','Коснитесь здания или машины. Двойное касание'],
+        ['','выберет однотипные боевые машины на экране.'],
+        ['Рамка','Удерживайте палец на карте и обведите отряд.'],
+        ['Мини-карта','Касание переместит камеру. «Штаб» вернёт на базу.']
+      ],[
+        ['Дроны','Коснитесь дрона, затем кристаллов или янтаря.'],
+        ['Штаб','Сбор задаёт точку или залежь для новых дронов.'],
+        ['Реактор','Каждый реактор даёт 8 мест для техники. Лимит 64.'],
+        ['Турель','Автоматически стреляет по врагам поблизости.'],
+        ['Завод','Коснитесь машины, чтобы добавить её в очередь.'],
+        ['Строить','Новый штаб ставьте у базы или рядом с дроном.']
+      ],[
+        ['Армия','Выбирает все боевые машины. Касание земли'],
+        ['','отправит их туда без остановки для боя.'],
+        ['Атака','Коснитесь видимого врага или используйте «Вперёд»'],
+        ['','для движения с атакой всех встречных целей.'],
+        ['Штурм','Атака до вражеского штаба. Держите резерв у базы.'],
+        ['Стоять','Стрелять с места, не преследуя противника.']
+      ],[
+        ['Шпион','Завод → Ангар → Шпион. Нажмите «Скрыться».'],
+        ['','Маскировка до 25 с. Прицельная атака снимает её.'],
+        ['Энергия','Восстанавливается, когда маскировка выключена.'],
+        ['Броня','Щиты заряжаются через 5 с после последнего удара.'],
+        ['Нова','Нажмите «Нанести удар» и укажите видимое здание.'],
+        ['','В центре урон выше. Выведите своих за красный круг.']
+      ],[
+        ['Ангар','На заводе выберите «Ангар» для заказа особых войск.'],
+        ['Союз','«Титан» ведёт огонь из тяжёлой пушки. Дрон в режиме'],
+        ['','ремонта тратит 2 кристалла на 12 здоровья союзника.'],
+        ['Люмены','Друид восстанавливает здоровье и энергию в поле.'],
+        ['','Авианосец выпускает до 10 перехватчиков по заказу.'],
+        ['Хитары','Донор делится здоровьем. Матка растит до 15 пчёл.']
+      ],[
+        ['Захват','Выберите умение и коснитесь цели в радиусе.'],
+        ['Союз','Дрон → Взлом → враг рядом. Цена 75 кристаллов и 20 янтаря.'],
+        ['Люмены','Гипноз на 25 с. Иллюзия на 35 с не наносит урона.'],
+        ['Хитары','Заражение через 6 с обращает юнита другой расы.'],
+        ['Технологии','Захватите дрона и выберите на его панели «Штаб».'],
+        ['','Даже после гипноза новая база останется у вас.']
+      ],[
+        ['Наука','В штабе улучшайте броню зданий, броню и урон'],
+        ['','наземных сил и авиации. Для каждой ветки 3 уровня.'],
+        ['Нова','Зданию наносит 900 урона до вычета брони.'],
+        ['','Юнитам вблизи до 320. На краю взрыва урон нулевой.'],
+        ['Бонусы','Отправьте бойца к значку. Новый бонус сменит старый.'],
+        ['','Урон ×2, здоровье ×2, регенерация или один удар ×8.']
+      ],[
+        ['Ремонт','Лечение действует и на готовые здания вашей базы.'],
+        ['Союз','Дрон → Ремонт. Коснитесь повреждённого здания.'],
+        ['Люмены','Подведите друида к зданию и включите «Поле».'],
+        ['Хитары','Донор → Перелить. Укажите своё здание.'],
+        ['Преграды','По воде и лаве пролетит только авиация. У кромки'],
+        ['','лавы наземные отряды теряют до 6 здоровья в секунду.']
+      ],[
+        ['Хитары','Шпион → Закопаться. Под землёй шпион неподвижен,'],
+        ['','незаметен и копит энергию. Для атаки нажмите «Вылезти».'],
+        ['Титан','Включите радар, чтобы находить невидимых и закопанных.'],
+        ['','Выключите его и накопите 100 энергии для энергопушки.'],
+        ['','Укажите врага в круге. Через 3 с выстрел нанесёт 600 урона,'],
+        ['','если цель останется в зоне огня и в поле зрения.']
+      ],[
+        ['Робозилла','Союз → Завод → Ангар → Робозилла. Включите «Ремонт».'],
+        ['','Ремонт · 18 здоровья за 3 кристалла каждые полсекунды.'],
+        ['Рёв','На 6 с все враги прекращают огонь и бегут к своим базам.'],
+        ['','Турели продолжают стрелять. Перезарядка на команду 90 с.'],
+        ['Взлом','Подведите дрона к врагу, нажмите «Взлом» и выберите цель.'],
+        ['','Захват постоянный. Следующий взлом доступен через 32 с.']
+      ],[
+        ['Радар','Обнаруженных шпионов может атаковать весь отряд.'],
+        ['Союз','Радиус «Титана» 300. Радар тратит 5 энергии в секунду.'],
+        ['Люмены','Радиус друида 260. Выключите радар перед лечением.'],
+        ['Хитары','Матка → Чутьё. Поиск 12 с, затем восстановление 24 с.'],
+        ['Засада','После 2 с без урона закопанный шпион восстанавливает'],
+        ['','10% здоровья в секунду. На поверхности он лечится по 3%.']
+      ],[
+        ['Защита','Штаб → Наука. Закажите защиту отдельно в каждом штабе.'],
+        ['Союз','Ловушка с шансом 20% перехватит удар целиком.'],
+        ['','Для выстрела выберите «Ответить» и видимое здание врага.'],
+        ['Люмены','За 90 с щит накопит заряд на 40–50% урона «Новы».'],
+        ['Хитары','Шанс 30% отразить 90% урона и вернуть пушке 450–550.'],
+        ['Отряды','Только успешный перехват отменяет урон по площади.']
+      ],[
+        ['Ястреб','Плазма наносит на 50% больше урона личным щитам.'],
+        ['','Без улучшений выстрел снимает 24 щита или 16 ОЗ.'],
+        ['','Если щита осталось 6, ещё 12 урона получит корпус.'],
+        ['','Энергощит штаба от «Новы» плазма не разряжает.'],
+        ['Луч','Урон 9, запас щита 20. Импульс реактора вернёт щит.'],
+        ['Бастион','345 здоровья. Отведите из боя для регенерации.']
+      ]
+    ];
+    pages[helpPage].forEach(([a,b],i)=>{
+      const yy=t+138+i*34;
+      label(a,l+25,yy,16,CYAN);label(b,l+145,yy,16.5,WHITE,'left','Exo',w-166);
+    });
+    label((helpPage+1)+' / '+pages.length,x,t+345,15,DIM,'center','Russo');
+    action('prev','Назад',t+390,()=>{if(helpPage)helpPage--;else openModal('pause');},false,l+26,w/2-33);
+    action('next',helpPage===pages.length-1?'В бой':'Далее',t+390,()=>{if(helpPage<pages.length-1)helpPage++;else closeModal();},true,x+7,w/2-33);
+  }else if(modal==='pause'){
+    const isCr=game.isCreativeOwner(me);
+    const diffStr=isCr?'Творческий':LEVELS[game.s.level]+' '+(game.s.level+1);
+    label(mapTitle(game.s.area)+'   /   '+diffStr+'   /   '+timer(game.s.time),x,t+118,16,isCr?GOLD:DIM,'center');
+    action('resume','Продолжить',t+160,closeModal,true);
+    action('help','Как играть',t+215,()=>openModal('help'),false,x-167,157);
+    action('shaders',shaders.label(),t+215,()=>{shaders.toggle();lastView='';},shaders.level>=2,x+1,166);
+    action('sound',audio.on?'Звук вкл.':'Звук выкл.',t+270,()=>{audio.on=!audio.on; audio.start();audio.play('ok');save();},false,x-167,bridge?157:334);
+    if(bridge)action('lan','Игра по сети',t+270,()=>lan.enter(),true,x+1,166);
+    btn('creativePause',x-167,t+325-23,334,46,()=>openCreative(),GOLD);
+    label(isCr?'Творческий пульт':'Включить творческий режим',x,t+326,18,GOLD,'center','Exo',316);
+    action('new','Новая игра',t+381,()=>openModal('level'));
+  }else{
+    label(lan.playing?'Победили · '+TEAM[game.s.winner]:modal==='win'?'Штаб противника уничтожен':'Ваш штаб уничтожен',x,t+128,20,WHITE,'center');
+    label('Время боя   '+timer(game.s.time),x,t+179,18,DIM,'center');
+    label('Уничтожено целей   '+game.s.kills[me],x,t+209,18,DIM,'center');
+    if(lan.playing){
+      action('returnSolo','Вернуться к одиночной игре',t+297,()=>lan.leave(),true);
+      return;
+    }
+    action('retry','Ещё бой',t+277,()=>newGame(game.s.level,game.s.races,game.s.area,Boolean(game.s.creative)),true);
+    action('new','Раса и сложность',t+337,()=>openModal('level'));
+  }
+  });
+}
+const SPECIALISTS=[
+  ['cruiser',0],['cruiser',2],['cruiser',1],
+  ['healer',2],['healer',1],['healer',0],
+  ['spy',0],['spy',1],['spy',2]
+];
+function specReady(u,kind=u.kind,race=u.race){
+  const t=game.s.time;
+  if(!u||u.hp<=0||u.illusion||u.build||u.parent||u.fearUntil>t)return false;
+  const zero=b=>game.isCreative(me)&&game.abilityCD(u,b,b)<=.05;
+  if(kind==='cruiser'&&race===0)return !u.charge&&!(u.jammedUntil>t)&&(zero(25)||u.energy>=100);
+  if(kind==='cruiser'&&race===2)return zero(24)||(!(u.senseUntil>t)&&!(u.senseReady>t));
+  if(kind==='cruiser'&&race===1)return game.fleet(u).length+u.queue.length<10&&!game.check(me,'escort',1);
+  if(kind==='healer'&&race===2)return u.skillCD<=0&&(zero(4)||u.hp>1);
+  if(kind==='healer'&&race===1)return zero(20)||(!(u.fieldUntil>t)&&u.energy>=60);
+  if(kind==='healer'&&race===0)return game.fearLeft(me)<=0||game.s.stock[me][0]>=3;
+  if(kind==='spy'&&race===0)return u.skillCD<=0&&(zero(18)||u.energy>=25);
+  if(kind==='spy'&&race===1)return u.skillCD<=0&&(zero(25)||u.energy>=25);
+  if(kind==='spy'&&race===2)return u.skillCD<=0&&(zero(28)||u.energy>=40);
+  return false;
+}
+function pickSpecUnit(list,ref=cam){
+  return list.slice().sort((a,b)=>{
+    const ra=Number(specReady(a)),rb=Number(specReady(b));
+    if(ra!==rb)return rb-ra;
+    const ca=Number(!a.cast),cb=Number(!b.cast);
+    if(ca!==cb)return cb-ca;
+    if(a.kind==='spy'&&a.race===2&&a.buried!==b.buried)return Number(a.buried)-Number(b.buried);
+    if(a.kind==='spy'&&a.race===1){
+      const ha=Number(a.energy>=40),hb=Number(b.energy>=40);
+      if(ha!==hb)return hb-ha;
+    }
+    return dist(a,ref)-dist(b,ref);
+  })[0];
+}
+function specStatus(kind,race,list){
+  const t=game.s.time,readyCount=list.filter(u=>specReady(u,kind,race)).length;
+  let sym='target',col=CYAN,part=1,wait='';
+  if(kind==='cruiser'&&race===0){
+    sym='cannon';col=GOLD;
+    part=readyCount?1:Math.max(...list.map(u=>u.charge?1:(u.energy||0)/100));
+    wait=list.some(u=>u.charge)?'ЗАР':Math.floor(part*100)+'%';
+  }else if(kind==='cruiser'&&race===2){
+    sym='sense';col=LIME;
+    const act=list.find(u=>u.senseUntil>t);
+    part=readyCount?1:act?(act.senseUntil-t)/SENSE_TIME:
+      Math.max(...list.map(u=>1-Math.min(1,Math.max(0,(u.senseReady||0)-t)/SENSE_RECOVERY)));
+    wait=act?Math.ceil(act.senseUntil-t)+'с':Math.ceil(Math.min(...list.map(u=>Math.max(1,(u.senseReady||0)-t))))+'с';
+  }else if(kind==='cruiser'&&race===1){
+    sym='hangar';col=CYAN;
+    const best=Math.max(...list.map(u=>game.fleet(u).length+u.queue.length));
+    part=readyCount?1:Math.min(1,best/10);
+    wait=best>=10?'10/10':'МАЛ';
+  }else if(kind==='healer'&&race===2){
+    sym='blood';col=LIME;
+    part=readyCount?1:Math.max(...list.map(u=>1-Math.min(1,(u.skillCD||0)/skills.blood.cd)));
+    wait=list.some(u=>u.skillCD>0)?Math.ceil(Math.min(...list.map(u=>u.skillCD||9)))+'с':'ОЗ';
+  }else if(kind==='healer'&&race===1){
+    sym='fix';col=LIME;
+    const act=list.find(u=>u.fieldUntil>t);
+    part=readyCount?1:act?(act.fieldUntil-t)/12:Math.max(...list.map(u=>Math.min(1,(u.energy||0)/60)));
+    wait=act?Math.ceil(act.fieldUntil-t)+'с':Math.floor(Math.max(...list.map(u=>u.energy||0)))+'';
+  }else if(kind==='healer'&&race===0){
+    const cd=game.fearLeft(me);
+    sym=cd<=0?'fear':'fix';col=cd<=0?GOLD:LIME;
+    part=cd<=0?1:1-Math.min(1,cd/FEAR_RELOAD);
+    wait=cd>0?Math.ceil(cd)+'с':'';
+  }else if(kind==='spy'){
+    const key=['jam','hypno','infect'][race],need=race===2?40:25;
+    const hasHypno=race===1&&list.some(u=>u.skillCD<=0&&u.energy>=40&&!(u.fearUntil>t));
+    sym=race===1?(hasHypno?'hypno':'illusion'):key;
+    col=race===0?'#ffad50':race===2?'#b5ff4e':hasHypno?'#ee99ff':'#70deff';
+    part=readyCount?1:Math.max(...list.map(u=>u.skillCD>0?1-Math.min(1,u.skillCD/skills[key].cd):Math.min(1,(u.energy||0)/need)));
+    wait=list.every(u=>u.skillCD>0)?Math.ceil(Math.min(...list.map(u=>u.skillCD)))+'с':Math.floor(Math.max(...list.map(u=>u.energy||0)))+'';
+  }
+  return {readyCount,sym,col,part:clamp(part,0,1),wait};
+}
+function triggerSpecialist(kind,race,list){
+  const key=kind+':'+race;
+  const curGroup=view();
+  const sameType=curGroup.length>0&&curGroup.every(u=>u.kind===kind&&u.race===race);
+  const doubleTap=Boolean(lastSpecTap&&lastSpecTap.key===key&&elapsed-lastSpecTap.time<.36);
+  lastSpecTap={key,time:elapsed};
+  // Pure unit selection (identical to selecting on the map — never auto-casts abilities).
+  if(doubleTap){
+    if(list.length>1){
+      select(list);
+      toast(game.name(kind,me,race)+' × '+list.length);
+    }else if(list[0]){
+      select([list[0]]);
+      centerOn(list[0]);
+    }
+    return;
+  }
+  if(!sameType||curGroup.length>1){
+    const u=pickSpecUnit(list,cam);
+    if(u)select([u]);
+    return;
+  }
+  const cur=curGroup[0];
+  const next=list[(list.indexOf(cur)+1)%list.length]||cur;
+  select([next]);
+  centerOn(next);
+}
+function specialistBar(){
+  if(spectating())return;
+  const groups=[];
+  for(const [kind,race] of SPECIALISTS){
+    const list=game.all.filter(u=>u.team===me&&u.kind===kind&&u.race===race&&u.hp>0&&!u.build&&!u.illusion&&!u.parent);
+    if(list.length)groups.push({kind,race,list});
+  }
+  if(!groups.length)return;
+  const sl=safe.l,topY=91,availH=Math.max(110,sh-128-topY);
+  const twoCol=groups.length*58>availH+6;
+  const maxRows=twoCol?Math.ceil(groups.length/2):groups.length;
+  const ch=clamp(Math.floor((availH-(maxRows-1)*5)/maxRows),44,54);
+  const cw=twoCol?84:92,gap=5;
+  const curGroup=view();
+  groups.forEach(({kind,race,list},idx)=>{
+    const colIdx=twoCol?Math.floor(idx/maxRows):0,rowIdx=twoCol?idx%maxRows:idx;
+    const x=8+sl+colIdx*(cw+6),y=topY+rowIdx*(ch+gap);
+    const {readyCount,sym,col,part,wait}=specStatus(kind,race,list);
+    const isChosen=curGroup.length>0&&curGroup.every(u=>u.kind===kind&&u.race===race);
+    const id='spec-'+kind+'-'+race,active=pressed===id||isChosen;
+    zone(id,x,y,cw,ch,()=>triggerSpecialist(kind,race,list));
+    const edge=isChosen?CYAN:readyCount?col:'#3e5870';
+    const bg=active?grad(y,ch,'#255372','#112b42'):readyCount?grad(y,ch,'#1a334b','#0d1d2f'):grad(y,ch,'#142233','#0a1422');
+    plate(x-1,y-1,cw+2,ch+2,'#020913','#020810',6);
+    plate(x,y,cw,ch,bg,edge,5,isChosen?1.8:readyCount?1.25:1);
+    if(isChosen)plate(x+1,y+1,cw-2,ch-2,'#57dfff20',CYAN,4);
+    const ix=x+24,iy=y+ch*.47;
+    if(readyCount)glow(ix,iy,21,col,.26);
+    iconSprite(kind,ix,iy,kind==='cruiser'?Math.min(40,ch-8):Math.min(34,ch-12),race);
+    const rx=x+cw-23;
+    label('×'+list.length,rx,y+16,17,WHITE,'center','Russo',38);
+    if(readyCount){
+      glyph(sym,rx-(list.length>1?9:0),y+34,col,.52);
+      if(list.length>1)label(String(readyCount),rx+10,y+35,12.5,col,'center','Russo',20);
+    }else{
+      glyph(sym,rx-12,y+34,DIM,.45);
+      label(wait,rx+7,y+35,11.5,DIM,'center','Exo',26);
+    }
+    fill(x+5,y+ch-5,cw-10,2.5,'#050d17');
+    if(part>0)fill(x+5,y+ch-5,(cw-10)*part,2.5,readyCount?col:'#4e7898');
+  });
+}
+function draw(){
+  c.setTransform(pixelScale,0,0,pixelScale,0,0);
+  c.imageSmoothingEnabled=true;
+  hits=[];
+  paintWorld();topBar();bottomBar();
+  if(!['build','hangar','tech'].includes(mode)&&!modal)specialistBar();
+  if(mode==='build'&&!modal)withPanelScale(676,390,buildMenu);
+  if(mode==='hangar'&&!modal)withPanelScale(718,406,hangarMenu);
+  if(mode==='tech'&&!modal)withPanelScale(718,482,techMenu);
+  if(!['build','hangar','tech'].includes(mode)&&banner&&banner.end>elapsed){
+    const sl=safe.l,rt=sw-safe.r;
+    const w=Math.min(Math.max(180,safeW()-365),Math.max(180,banner.text.length*8.4+38));
+    const cx=Math.min(rt-w/2-8,Math.max(safeCX(),250+sl+w/2));
+    plate(cx-w/2,60,w,35,'#071121ec',banner.color,7);
+    label(banner.text,cx,77,16,banner.color,'center','Exo',w-14);
+  }
+  if(modal)modalView();
+}
+
+
+function dialogPanel(w,h,title){
+  const x=sw/2,y=(sh-h)/2,l=x-w/2;
+  if(!panelTx){
+    hits=[];zone('shade',0,0,sw,sh,null);
+    fill(0,0,sw,sh,'#010b1acc');
+  }else{
+    c.save();c.setTransform(pixelScale,0,0,pixelScale,0,0);
+    hits=[];hits.push({id:'shade',x:0,y:0,w:sw,h:sh,act:null});
+    fill(0,0,sw,sh,'#010b1acc');
+    c.restore();
+  }
+  plate(l-4,y-4,w+8,h+8,'#050d1c','#30465c',18,3);
+  plate(l,y,w,h,grad(y,h,'#1c334c','#0a192b'),'#6889a0',16,1.4);
+  line(x-76,y,x+76,y,CYAN,3);
+  label(title,x,y+32,23,WHITE,'center','Russo');
+  return {x,y,l};
+}
+const mapTitle=a=>MAPS[a].name+' ×'+a;
+const nextArea=a=>a===4?1:a*2;
+function raceMenu(){
+  const {x,y,l}=dialogPanel(726,452,'ВЫБЕРИТЕ РАСУ');
+  const selectedRace=setup.race;
+  for(let i=0;i<3;i++){
+    const r=RACES[i],left=l+18+i*234,mid=left+111,on=i===selectedRace;
+    btn('race'+i,left,y+63,222,239,()=>{setup.race=i;},on?CYAN:'');
+    if(on){
+      brackets(mid,y+182,109,117,r.color,12,2);
+      glyph('yes',left+199,y+85,r.color,.8);
+    }
+    label(r.name,mid,y+88,20,r.color,'center','Russo');
+    glow(mid,y+148,73,r.color,on?.19:.07);
+    imageUnit('hq',0,0,mid-10,y+164,.92,i);
+    imageUnit('tank',0,7,mid+48,y+170,1.46,i);
+    imageUnit('wing',0,1,mid-61,y+131,1.2,i);
+    for(let j=0;j<r.detail.length;j++)label(r.detail[j],mid,y+214+21*j,16,on?WHITE:'#c0d4e4','center','Exo',206);
+  }
+  const specs=[
+    ['mode','Режим',setup.creative?'Творческий':'Обычный'],
+    ['opponent','Враг',RACES[setup.opponent].name],
+    ['difficulty','ИИ',LEVELS[setup.level]],
+    ['mapArea','Карта',mapTitle(setup.area)]
+  ];
+  specs.forEach(([id,name,value],i)=>{
+    const left=l+18+i*175;
+    btn(id,left,y+313,165,51,()=>{
+      if(id==='mode')setup.creative=!setup.creative;
+      else if(id==='mapArea')setup.area=nextArea(setup.area);
+      else if(id==='difficulty')setup.level=(setup.level+1)%LEVELS.length;
+      else setup.opponent=(setup.opponent+1)%3;
+      lastView='';
+    },id==='mode'&&setup.creative?GOLD:'');
+    label(name,left+10,y+339,14,DIM,'left','Exo',52);
+    if(id==='difficulty')diffLabel(setup.level,left+145,y+339,15,WHITE,'right',98);
+    else label(value,left+144,y+339,15.5,id==='mode'&&setup.creative?GOLD:id==='mapArea'?GOLD:WHITE,'right','Russo',92);
+    label('›',left+155,y+338,19,CYAN,'center');
+  });
+  btn('back',l+18,y+379,221,53,()=>{modal=setup.back;lastView='';});
+  label('Назад',l+129,y+406,18,WHITE,'center');
+  btn('startSolo',l+251,y+379,457,53,()=>newGame(setup.level,[setup.race,setup.opponent],setup.area,Boolean(setup.creative)),setup.creative?GOLD:CYAN);
+  label(setup.creative?'Начать · Творческий режим':game.s.engaged&&!game.s.result?'Начать заново':'Начать бой',l+480,y+406,19,setup.creative?GOLD:CYAN,'center','Russo');
+}
+
+function openCreative(tab){
+  if(lan.playing)return;
+  game.enableCreative();
+  if(tab!==undefined)creativeTab=tab;
+  else{
+    const cur=view()[0];
+    if(cur&&CREATIVE_UNITS.includes(cur.kind))creativeUnitIdx=CREATIVE_UNITS.indexOf(cur.kind);
+  }
+  creativePad=null;
+  openModal('creative');
+}
+function applyCreativeHPChange(mutator){
+  const ratios=new Map();
+  for(const u of game.all)if(u.hp>0)ratios.set(u.id,u.hp/Math.max(1,game.maxHP(u)));
+  mutator();
+  for(const u of game.all)if(u.hp>0){
+    const r=ratios.get(u.id)??1;
+    u.hp=clamp(Math.ceil(r*game.maxHP(u)),1,game.maxHP(u));
+  }
+}
+function creativePadKey(k){
+  if(!creativePad)return;
+  if(k==='Backspace')creativePad.val=creativePad.val.slice(0,-1);
+  else if(k==='.'){
+    if(creativePad.float&&!creativePad.val.includes('.')&&creativePad.val.length<9)
+      creativePad.val=(creativePad.val||'0')+'.';
+  }else if(creativePad.val.length<8){
+    creativePad.val=creativePad.val==='0'?k:creativePad.val+k;
+  }
+  lastView='';
+}
+function creativePadApply(){
+  if(!creativePad)return;
+  const n=Number(creativePad.val);
+  if(Number.isFinite(n)&&creativePad.val!==''){
+    creativePad.apply(clamp(n,creativePad.min,creativePad.max));
+    save();
+  }
+  creativePad=null;lastView='';
+}
+function creativeAbilityDesc(kind,race){
+  if(kind==='all')return 'Все способности и зарядка';
+  if(kind==='spy')return ['Помехи · база 18 с','Гипноз / Иллюзия · база 25 с','Заражение · база 28 с'][race];
+  if(kind==='healer')return ['Рёв Робозиллы · база 90 с','Поле друида · база 20 с','Перелить донора · база 4 с'][race];
+  if(kind==='cruiser')return ['Энергопушка · база 25 с','Выпуск звена · база 3 с','Чутьё Матки · база 24 с'][race];
+  if(kind==='drone'&&race===0)return 'Взлом дрона · база 32 с';
+  if(kind==='relay'&&race===1)return 'Импульс щитов · база 35 с';
+  if(kind==='nova')return 'Орбитальный удар · база 60 с';
+  return 'Нет активной способности';
+}
+function creativeMenu(){
+  game.enableCreative();
+  const cr=game.s.creative;
+  const {x,y,l}=dialogPanel(734,464,'ТВОРЧЕСКИЙ РЕЖИМ');
+  btn('closeCreative',l+669,y+10,48,38,closeModal);
+  glyph('close',l+693,y+29);
+  for(let i=0;i<2;i++){
+    const tx=l+18+i*354,on=creativeTab===i&&!creativePad;
+    btn('crtab'+i,tx,y+52,344,36,()=>{creativeTab=i;creativePad=null;lastView='';},on?GOLD:'');
+    label(i?'ПАРАМЕТРЫ ЮНИТОВ (УРОН · ХП · КД)':'РЕСУРСЫ И МГНОВЕННАЯ СТРОЙКА',tx+172,y+70,15.5,on?GOLD:WHITE,'center','Russo',330);
+  }
+  if(creativePad){
+    const pw=456,pl=x-pw/2;
+    label(creativePad.title,x,y+107,18,GOLD,'center','Russo',520);
+    plate(pl,y+122,pw,46,'#071523',CYAN,8,1.4);
+    label(creativePad.val||'0',x,y+145,24,WHITE,'center','Russo',pw-30);
+    const keys=['1','2','3','4','5','6','7','8','9',creativePad.float?'.':'00','0','Backspace'];
+    keys.forEach((key,i)=>{
+      const kx=pl+(i%4)*116,ky=y+178+Math.floor(i/4)*55;
+      btn('cpad-'+key,kx,ky,108,47,()=>{
+        if(key==='00'){creativePadKey('0');creativePadKey('0');}
+        else creativePadKey(key);
+      });
+      label(key==='Backspace'?'Стереть':key,kx+54,ky+24,18,key==='Backspace'?GOLD:WHITE,'center',key==='Backspace'?'Exo':'Russo');
+    });
+    label('Диапазон: '+creativePad.min+' – '+creativePad.max,x,y+352,14,DIM,'center');
+    btn('cpadCancel',pl,y+368,152,48,()=>{creativePad=null;lastView='';});
+    label('Отмена',pl+76,y+392,17,WHITE,'center');
+    btn('cpadOk',pl+164,y+368,292,48,creativePadApply,CYAN);
+    label('Применить',pl+310,y+392,18,CYAN,'center','Russo');
+    return;
+  }
+  if(creativeTab===0){
+    const stock=game.s.stock[me];
+    const resRows=[
+      [0,'Кристаллы',CYAN,[['0',0,true],['−500',-500],['+500',500],['+5К',5000],['50К',50000,true]]],
+      [1,'Янтарь',GOLD,[['0',0,true],['−250',-250],['+250',250],['+2.5К',2500],['50К',50000,true]]]
+    ];
+    resRows.forEach(([idx,title,col,steps],r)=>{
+      const ry=y+98+r*52;
+      plate(l+18,ry,698,46,'#081728','#36516a',6);
+      gem(idx,l+38,ry+23,1.05);
+      label(title,l+58,ry+23,17,WHITE,'left','Russo',94);
+      btn('editRes'+idx,l+156,ry+4,132,38,()=>{
+        creativePad={title:title+' · введите число',val:String(stock[idx]),min:0,max:999999,float:false,
+          apply:v=>{stock[idx]=Math.round(v);}};
+        lastView='';
+      },col,true);
+      label(stock[idx]+'  ✎',l+222,ry+23,17,col,'center','Russo',122);
+      steps.forEach(([txt,delta,exact],j)=>{
+        const bx=l+296+j*84;
+        btn('rstep'+idx+'-'+j,bx,ry+4,78,38,()=>{
+          stock[idx]=clamp(exact?delta:stock[idx]+delta,0,999999);
+          lastView='';save();
+        },exact&&delta>0?col:'',true);
+        label(txt,bx+39,ry+23,15,exact&&delta>0?col:WHITE,'center','Russo',72);
+      });
+    });
+    const toggles=[
+      ['instBuild','Мгновенная стройка зданий',cr.instantBuild,()=>cr.instantBuild=!cr.instantBuild],
+      ['freeBuild','Строить везде и бесплатно',cr.freeBuild,()=>cr.freeBuild=!cr.freeBuild],
+      ['instProd','Мгновенные войска и наука',cr.instantProd,()=>cr.instantProd=!cr.instantProd],
+      ['pauseAI',cr.pauseAI?'ИИ врага: НА ПАУЗЕ':'ИИ врага: АКТИВЕН',!cr.pauseAI,()=>cr.pauseAI=!cr.pauseAI]
+    ];
+    toggles.forEach(([id,txt,on,fn],i)=>{
+      const tx=l+18+(i%2)*354,ty=y+205+Math.floor(i/2)*45;
+      btn('ctog-'+id,tx,ty,344,39,()=>{fn();lastView='';save();},on?LIME:'',true);
+      label(txt,tx+14,ty+20,15,WHITE,'left','Exo',255);
+      label(id==='pauseAI'?(cr.pauseAI?'ПАУЗА':'ИГРАЕТ'):(on?'ВКЛ':'ВЫКЛ'),tx+330,ty+20,15,on?LIME:GOLD,'right','Russo',72);
+    });
+    const pTeam=cr.placeTeam||0;
+    const pRace=validRace(cr.placeRace)?cr.placeRace:game.s.races[pTeam];
+    label('МОМЕНТАЛЬНО ПОСТАВИТЬ:',l+20,y+315,15,GOLD,'left','Russo',225);
+    btn('cPlaceRace',l+246,y+298,150,34,()=>{
+      cr.placeRace=((validRace(cr.placeRace)?cr.placeRace:game.s.races[pTeam])+1)%3;lastView='';
+    },'',true);
+    label('Раса: '+RACES[pRace].name,l+321,y+315,14.5,RACES[pRace].color,'center','Exo',140);
+    btn('cPlaceTeam',l+402,y+298,142,34,()=>{cr.placeTeam=pTeam?0:1;lastView='';},pTeam?RED:CYAN,true);
+    label('Кому: '+(pTeam?'Врагу':'Себе'),l+473,y+315,14.5,pTeam?RED:CYAN,'center','Exo',132);
+    btn('cHealAll',l+550,y+298,166,34,()=>{
+      game.healAndChargeTeam(me);audio.play('ready');toast('Все ваши войска и здания заряжены на 100%',LIME);lastView='';
+    },LIME,true);
+    label('Зарядить и вылечить',l+633,y+315,14,LIME,'center','Exo',156);
+
+    const blds=['hq','factory','relay','tower','nova'];
+    blds.forEach((k,i)=>{
+      const bx=l+18+i*141,by=y+339;
+      btn('cstamp-'+k,bx,by,134,108,()=>{
+        closeModal();setMode('creativePlace',k);
+        toast('Касайтесь карты, чтобы мгновенно ставить «'+units[k].name+'»',GOLD);
+      },k==='nova'?GOLD:CYAN);
+      iconSprite(k,bx+67,by+43,k==='hq'?62:54,pRace);
+      label(units[k].name,bx+67,by+86,16,k==='nova'?GOLD:WHITE,'center','Russo',124);
+    });
+    return;
+  }
+  // Tab 1: Unit stats (Damage, Max HP, Special Ability Cooldown)
+  const race=game.s.races[me];
+  const kind=CREATIVE_UNITS[creativeUnitIdx]||'all';
+  const isAll=kind==='all';
+  const ov=!isAll?(cr.units[kind]||(cr.units[kind]={})) : null;
+  const ensureOv=()=>cr.units[kind]||(cr.units[kind]={});
+  const baseStat=!isAll?stats(kind,race):null;
+
+  btn('cPrevUnit',l+18,y+98,48,50,()=>{creativeUnitIdx=(creativeUnitIdx-1+CREATIVE_UNITS.length)%CREATIVE_UNITS.length;lastView='';});
+  label('◀',l+42,y+123,19,CYAN,'center');
+  btn('cPickCur',l+72,y+98,360,50,()=>{
+    const cur=view()[0];
+    if(cur&&CREATIVE_UNITS.includes(cur.kind)&&CREATIVE_UNITS.indexOf(cur.kind)!==creativeUnitIdx){
+      creativeUnitIdx=CREATIVE_UNITS.indexOf(cur.kind);
+    }else creativeUnitIdx=(creativeUnitIdx+1)%CREATIVE_UNITS.length;
+    lastView='';
+  },CYAN);
+  if(isAll){
+    glyph('army',l+104,y+123,GOLD,1.3);
+    label('ВСЯ АРМИЯ (множители)',l+134,y+115,17.5,GOLD,'left','Russo',286);
+    label('Действует сразу на все типы войск',l+134,y+135,13.5,DIM,'left','Exo',286);
+  }else{
+    iconSprite(kind,l+104,y+123,40,race);
+    const uTitle=game.name(kind,me,race)+(units[kind].building?' (здание)':'');
+    label(uTitle,l+136,y+115,18,WHITE,'left','Russo',284);
+    label('Нажмите для смены или стрелки ◀ ▶',l+136,y+135,13,DIM,'left','Exo',284);
+  }
+  btn('cNextUnit',l+438,y+98,48,50,()=>{creativeUnitIdx=(creativeUnitIdx+1)%CREATIVE_UNITS.length;lastView='';});
+  label('▶',l+462,y+123,19,CYAN,'center');
+
+  btn('cScope',l+492,y+98,114,50,()=>{
+    applyCreativeHPChange(()=>{cr.applyAll=!cr.applyAll;});
+    game.syncCreativeCooldowns();lastView='';save();
+  },cr.applyAll?RED:'');
+  label('Статы:',l+549,y+114,13,DIM,'center');
+  label(cr.applyAll?'Всем':'Своим',l+549,y+133,15.5,cr.applyAll?RED:CYAN,'center','Russo',102);
+
+  btn('cResetOne',l+612,y+98,104,50,()=>{
+    applyCreativeHPChange(()=>{
+      if(isAll)cr.global={atk:1,hp:1,cd:1};
+      else delete cr.units[kind];
+    });
+    game.syncCreativeCooldowns();lastView='';save();
+  });
+  label('Сброс',l+664,y+123,16,WHITE,'center','Russo');
+
+  // Compute current & base values for Damage, HP, Cooldown
+  const hasWeapon=isAll||kind==='nova'||Boolean(baseStat.damage);
+  const baseAtk=isAll?1:kind==='nova'?NOVA_DAMAGE:(baseStat.damage||0);
+  const curAtk=isAll?(cr.global.atk??1):(Number.isFinite(ov?.atk)?ov.atk:baseAtk);
+  const baseHP=isAll?1:baseStat.hp;
+  const curHP=isAll?(cr.global.hp??1):(Number.isFinite(ov?.hp)?ov.hp:baseHP);
+  const baseCD=isAll?1:baseAbilityCD(kind,race);
+  const hasCD=isAll||baseCD>0;
+  const curCD=isAll?(cr.global.cd??1):(Number.isFinite(ov?.cd)?ov.cd:baseCD);
+
+  const fmtMult=v=>'×'+(Math.round(v*100)/100);
+  const rows=[
+    {
+      id:'atk',title:'Урон',
+      sub:isAll?'Общий множитель урона':hasWeapon?'База: '+baseAtk+(kind==='cruiser'&&race===0?' (пушка 600)':''):'Юнит без оружия',
+      enabled:hasWeapon,col:GOLD,
+      display:!hasWeapon?'—':isAll?fmtMult(curAtk):Math.round(curAtk*10)/10+' ед.',
+      openPad:()=>{
+        creativePad={
+          title:(isAll?'Множитель урона':'Урон · '+game.name(kind,me,race)),
+          val:String(Math.round(curAtk*100)/100),min:0,max:isAll?100:99999,float:true,
+          apply:v=>{if(isAll)cr.global.atk=v;else ensureOv().atk=v;}
+        };lastView='';
+      },
+      steps:[['−25%',.75],['−10%',.9],['1×',null],['+25%',1.25],['×2',2]],
+      stepFn:(mult)=>{
+        if(mult===null){if(isAll)cr.global.atk=1;else if(cr.units[kind])delete cr.units[kind].atk;}
+        else if(isAll)cr.global.atk=clamp(Math.round((cr.global.atk??1)*mult*100)/100,0,100);
+        else ensureOv().atk=clamp(Math.round(Math.max(1,curAtk)*mult*10)/10,0,99999);
+      }
+    },
+    {
+      id:'hp',title:'Здоровье (ХП)',
+      sub:isAll?'Общий множитель ОЗ':'База: '+baseHP+' ОЗ',
+      enabled:true,col:LIME,
+      display:isAll?fmtMult(curHP):Math.round(curHP)+' ОЗ',
+      openPad:()=>{
+        creativePad={
+          title:(isAll?'Множитель здоровья':'Макс. ХП · '+game.name(kind,me,race)),
+          val:String(isAll?Math.round(curHP*100)/100:Math.round(curHP)),min:isAll?.1:1,max:isAll?100:999999,float:isAll,
+          apply:v=>applyCreativeHPChange(()=>{if(isAll)cr.global.hp=v;else ensureOv().hp=Math.round(v);})
+        };lastView='';
+      },
+      steps:[['−25%',.75],['−10%',.9],['1×',null],['+25%',1.25],['×2',2]],
+      stepFn:(mult)=>applyCreativeHPChange(()=>{
+        if(mult===null){if(isAll)cr.global.hp=1;else if(cr.units[kind])delete cr.units[kind].hp;}
+        else if(isAll)cr.global.hp=clamp(Math.round((cr.global.hp??1)*mult*100)/100,.1,100);
+        else ensureOv().hp=clamp(Math.round(Math.max(1,curHP)*mult),1,999999);
+      })
+    },
+    {
+      id:'cd',title:'КД способности',
+      sub:creativeAbilityDesc(kind,race),
+      enabled:hasCD,col:CYAN,
+      display:!hasCD?'—':curCD<=.05?'0 с (БЕЗ КД)':isAll?fmtMult(curCD):(Math.round(curCD*10)/10)+' с',
+      openPad:()=>{
+        creativePad={
+          title:(isAll?'Множитель КД способностей':'КД (сек) · '+game.name(kind,me,race)),
+          val:String(Math.round(curCD*100)/100),min:0,max:isAll?20:600,float:true,
+          apply:v=>{
+            if(isAll)cr.global.cd=v;else ensureOv().cd=v;
+            game.syncCreativeCooldowns();
+          }
+        };lastView='';
+      },
+      steps:[['0 с',0],['−50%',.5],['1×',null],['+50%',1.5],['×2',2]],
+      stepFn:(mult)=>{
+        if(mult===null){if(isAll)cr.global.cd=1;else if(cr.units[kind])delete cr.units[kind].cd;}
+        else if(mult===0){if(isAll)cr.global.cd=0;else ensureOv().cd=0;}
+        else if(isAll)cr.global.cd=clamp(Math.round(((cr.global.cd??1)||1)*mult*100)/100,0,20);
+        else ensureOv().cd=clamp(Math.round((curCD>0?curCD:baseCD)*mult*10)/10,0,600);
+        game.syncCreativeCooldowns();
+      }
+    }
+  ];
+
+  rows.forEach((row,idx)=>{
+    const ry=y+160+idx*72;
+    plate(l+18,ry,698,62,'#081728','#36516a',6);
+    label(row.title,l+32,ry+21,17.5,row.enabled?WHITE:DIM,'left','Russo',185);
+    label(row.sub,l+32,ry+44,13.5,DIM,'left','Exo',185);
+    if(row.enabled){
+      btn('cedit-'+row.id,l+222,ry+9,150,44,row.openPad,row.col,true);
+      label(row.display+' ✎',l+297,ry+31,16,row.col,'center','Russo',140);
+      row.steps.forEach(([txt,mult],j)=>{
+        const bx=l+380+j*67;
+        btn('cstep-'+row.id+'-'+j,bx,ry+9,63,44,()=>{row.stepFn(mult);lastView='';save();},mult===0?row.col:'',true);
+        label(txt,bx+31.5,ry+31,14.5,mult===0?row.col:WHITE,'center','Russo',57);
+      });
+    }else{
+      label('Не применяется к этому типу',l+460,ry+31,15,DIM,'center','Exo',320);
+    }
+  });
+
+  if(!isAll&&kind!=='escort'){
+    const pTeam=cr.placeTeam||0,pRace=validRace(cr.placeRace)?cr.placeRace:game.s.races[pTeam];
+    btn('cSpawnUnit',l+18,y+388,456,54,()=>{
+      closeModal();setMode('creativePlace',kind);
+      toast('Касайтесь карты, чтобы создавать «'+game.name(kind,pTeam,pRace)+'»',CYAN);
+    },CYAN);
+    label('Создавать «'+game.name(kind,pTeam,pRace)+'» на карте ('+(pTeam?'Врагу':'Себе')+')',l+246,y+415,17,CYAN,'center','Russo',436);
+  }else{
+    btn('cChargeArmy',l+18,y+388,456,54,()=>{
+      game.healAndChargeTeam(me);audio.play('ready');toast('Армия полностью вылечена и заряжена',LIME);lastView='';
+    },LIME);
+    label('Вылечить и перезарядить всю армию (100%)',l+246,y+415,17,LIME,'center','Russo',436);
+  }
+  btn('cResetAll',l+484,y+388,232,54,()=>{
+    applyCreativeHPChange(()=>{cr.global={atk:1,hp:1,cd:1};cr.units={};});
+    game.syncCreativeCooldowns();toast('Параметры возвращены к балансу 1.6',CYAN);lastView='';save();
+  });
+  label('Сбросить все статы',l+600,y+415,16.5,WHITE,'center','Exo',216);
+}
+function buildMenu(){
+  const builder=view()[0];
+  const notice=banner&&banner.end>elapsed;
+  const {x,y,l}=dialogPanel(668,382,notice?'':'СТРОИТЕЛЬСТВО');
+  if(notice)label(banner.text,x,y+32,19,banner.color,'center','Exo',514);
+  btn('closeBuild',l+601,y+12,49,40,clearMode);
+  glyph('close',l+625,y+32);
+  const choices=[
+    ['hq','Новая база · +16 мест'],['factory','Выпуск отрядов'],
+    ['relay',builder.race===1?'+8 мест · импульс':'+8 мест для отрядов'],['tower','Оборона базы'],
+    ['nova','Урон 900 по зданию, до 320 по отрядам. Броня защищает.']
+  ];
+  choices.forEach(([kind,detail],i)=>{
+    const a=units[kind],left=l+18+i%2*322,top=y+65+Math.floor(i/2)*102;
+    const width=i===4?632:310;
+    btn('act-'+kind,left,top,width,91,()=>startAction(builder,kind),i===4?GOLD:'');
+    iconSprite(kind,left+47,top+46,kind==='hq'?76:68,builder.race);
+    label(a.name,left+94,top+21,18,i===4?GOLD:WHITE,'left','Russo');
+    label(detail,left+94,top+46,15.5,DIM,'left','Exo',width-105);
+    showCost(a.cost,left+138,top+70,100);
+    glyph('time',left+222,top+70,DIM,.75);
+    label(a.time+' с',left+238,top+70,15,DIM);
+  });
+}
+
+
+function actionSheet(title,h){
+  const notice=banner&&banner.end>elapsed;
+  const {x,y,l}=dialogPanel(710,h,notice?'':title);
+  if(notice)label(banner.text,x,y+32,19,banner.color,'center','Exo',536);
+  btn('closeSheet',l+643,y+12,49,40,clearMode);
+  glyph('close',l+667,y+32);
+  return {x,y,l};
+}
+function hangarMenu(){
+  const e=view()[0],race=e.race,r=RACES[race];
+  const {l,x,y}=actionSheet('АНГАР  /  '+r.name.toUpperCase(),398);
+  const catalogSpecial=[
+    ['spy', ['Скрывается от врага','на 25 секунд.',...[
+      ['Помехи отключают','оружие цели на 8 с.'],
+      ['Гипноз на 25 с или','копия цели на 35 с.'],
+      ['Заражает за 6 с.','Может закопаться.']
+    ][race]]],
+    ['cruiser',[
+      ['Радар видит скрытых.','Пушка за 100 энергии','заряжается 3 с и','наносит 600 урона.'],
+      ['Строит до 10 машин.','Выберите корабль,','чтобы заказать','перехватчики.'],
+      ['Выводит до 15 пчёл.','Чутьё ищет врагов','12 с. Радиус от 30','до 270 при 15 пчёлах.']
+    ][race]]
+  ];
+  catalogSpecial.push(['healer',[
+    ['Чинит до 18 ОЗ','за 3 кристалла.','Рёв гонит врагов','к их штабам на 6 с.'],
+    ['Радар ищет скрытых.','Поле за 60 энергии','лечит войска и базу','в течение 12 секунд.'],
+    ['Быстро заживляет','раны. Передаёт до','95 здоровья бойцу','или зданию.']
+  ][race]]);
+  catalogSpecial.forEach(([k,lines],i)=>{
+    const left=l+16+i*229,mid=left+110,top=y+64,a=stats(k,race);
+    const col=r.color;
+    btn('act-'+k,left,top,220,315,()=>{
+      const err=issue('produce',[e],{kind:k});
+      if(err)warn(err);
+      else{clearMode();toast(game.name(k,me,race)+' · в очереди');}
+    },i===1?r.color:'');
+    label(game.name(k,me,race),mid,top+26,21,col,'center','Russo');
+    glow(mid,top+88,61,col,.18);
+    iconSprite(k,mid,top+85,k==='cruiser'?96:66,race);
+    lines.forEach((s,j)=>label(s,mid,top+148+21*j,16,WHITE,'center','Exo',206));
+    line(left+16,top+233,left+204,top+233,'#46657c');
+    glyph('time',mid-65,top+254,DIM,.78);
+    label(a.time+' с',mid-49,top+254,15,WHITE);
+    gem(2,mid+23,top+254,.68);
+    label(String(a.supply),mid+41,top+254,15,WHITE);
+    c.save();c.translate(mid,top+288);c.scale(1.28,1.2);showCost(a.cost,0,0,110);c.restore();
+  });
+}
+function techMenu(){
+  const e=view()[0],{l,x,y}=actionSheet('ИССЛЕДОВАНИЯ',474);
+  const race=e.race, left=l+17, top=y+61, busy=e.study?.key==='guard';
+  const name=GUARD.names[race],color=[GOLD,'#78ffda','#c3ff77'][race];
+  const detail=[
+    '20% перехвата · ответный удар из штаба',
+    'Поглощает 40–50% при полном заряде · 90 с',
+    'Шанс 30% отбить 90% и вернуть 450–550'
+  ][race];
+  btn('tech-guard',left,top,676,83,()=>{
+    const err=issue('research',[e],{key:'guard'});
+    if(err)warn(err);
+    else{clearMode();toast(name+' · установка 30 с');}
+  },color);
+  glyph('guard',left+31,top+40,color,1.35);
+  label(name,left+62,top+22,19,color,'left','Russo',162);
+  label('ЭТОТ ШТАБ',left+225,top+22,13,DIM,'left','Exo',104);
+  label('Против «Новы» · '+detail,left+62,top+55,15,WHITE,'left','Exo',366);
+  if(e.guard||busy){
+    const status=busy?'Установка · '+Math.ceil(e.study.remaining)+' с':e.capturedNova?'Контрудар готов':
+      race===1?'Заряд · '+Math.floor(e.guardEnergy)+'%':'Установлено';
+    label(status,left+647,top+38,18,color,'right','Exo',207);
+    const part=busy?1-e.study.remaining/GUARD.time:race===1?e.guardEnergy/100:1;
+    fill(left+452,top+59,195,4,'#07121c');fill(left+452,top+59,195*part,4,color);
+  }else{
+    c.save();c.translate(left+477,top+41);c.scale(1.12,1.12);showCost(GUARD.cost,0,0,112);c.restore();
+    glyph('time',left+559,top+41,DIM,.85);label(GUARD.time+' с',left+575,top+42,16,WHITE);
+    label('›',left+644,top+40,25,color,'center','Russo');
+  }
+  label('ДЛЯ ВСЕЙ АРМИИ',left+2,y+164,13.5,DIM);
+  label('За уровень  +15% урона  /  −10% входящего урона',left+674,y+164,14.5,DIM,'right');
+  Object.entries(researchTypes).forEach(([key,title],i)=>{
+    const {level,cost,time}=game.researchInfo(me,key),left=l+17,top=y+181+i*56;
+    const progress=game.bases(me).find(b=>b.study?.key===key)?.study;
+    const color=progress?GOLD:level===3?LIME:CYAN;
+    btn('tech-'+key,left,top,676,50,()=>{
+      const err=issue('research',[e],{key});
+      if(err)warn(err);
+      else{clearMode();toast('Исследование · '+title);}
+    },progress?GOLD:'');
+    glyph(key.endsWith('D')?'target':'hold',left+31,top+25,color,1.03);
+    label(title,left+63,top+26,17.5,WHITE,'left','Russo',223);
+    for(let j=0;j<3;j++)plate(left+300+26*j,top+17,20,16,j<level?color:'#081523','#56798e',3);
+    if(progress||level===3){
+      label(progress?'Осталось '+Math.ceil(progress.remaining)+' с':'Максимум',left+634,top+26,17,color,'right','Exo');
+      if(progress)fill(left+9,top+45,658*(1-progress.remaining/time),3,GOLD);
+    }else{
+      c.save();c.translate(left+462,top+26);c.scale(1.16,1.16);showCost(cost,0,0,115);c.restore();
+      glyph('time',left+557,top+26,DIM,.85);
+      label(time+' с',left+573,top+26,16,WHITE);
+      label('›',left+644,top+25,25,color,'center','Russo');
+    }
+  });
+}
+

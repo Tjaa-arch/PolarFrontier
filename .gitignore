@@ -1,0 +1,19 @@
+# Keystores & secrets
+*.jks
+*.keystore
+
+# Build artifacts & packages
+*.apk
+*.aab
+*.zip
+PolarFrontier/android/build/
+PolarFrontier/android/bin/
+PolarFrontier/android/gen/
+PolarFrontier/android/obj/
+*.class
+*.dex
+*.ap_
+
+# OS / Editor
+.DS_Store
+Thumbs.db

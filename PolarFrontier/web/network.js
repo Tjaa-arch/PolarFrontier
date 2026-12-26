@@ -1,0 +1,487 @@
+'use strict';
+// The native apps provide a LAN-only TCP transport. Only the room owner runs the simulation.
+const bridge=window.PolarLAN;
+const PAINT=['#65c3ff','#ff756b','#eb9aff','#ffcb57'], TEAM=['Синие','Красные','Фиолетовые','Жёлтые'];
+const spectating=()=>game.s.players&&game.s.removed.includes(me);
+const enemyBases=()=>game.buildings.filter(b=>b.team!==me&&b.kind==='hq'&&!b.illusion&&!b.build&&b.hp>0);
+function objective(){
+  const bases=enemyBases();
+  return bases.find(b=>b.id===lan.target)||bases[0]||game.hq(me);
+}
+function cycleObjective(){
+  const bases=enemyBases();
+  const index=bases.indexOf(objective());
+  if(bases.length){
+    const b=bases[(index+1)%bases.length];
+    lan.target=b.id;centerOn(b);
+    if(bases.length>1)toast('Цель штурма · '+TEAM[b.team]+' · '+(bases.indexOf(b)+1)+'/'+bases.length,PAINT[b.team]);
+  }
+}
+function assault(){send(view(),'advance',objective());}
+
+// No client-supplied team, price, damage, production time or resource totals are accepted.
+function applyOrder(t,o){
+  const err='Приказ недоступен';
+  if(!o||game.s.result||!game.hq(t)||!Array.isArray(o.ids)||o.ids.length<1||o.ids.length>128)return err;
+  const group=Array.from(new Set(o.ids)).map(id=>game.get(id)).filter(b=>b&&b.team===t&&!(b.fearUntil>game.s.time));
+  const e=group[0],p=o.p;
+  if(!e||e.build||group.some(u=>u.parent))return err;
+  if(group.some(u=>u.illusion)&&!['move','hold','advance','focus'].includes(o.cmd))return err;
+  if(o.cmd==='burrow'&&typeof o.on==='boolean')return game.burrow(group,o.on);
+  const placed=p&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&p.x>=0&&p.y>=0&&p.x<=W&&p.y<=H;
+  const pointOrNull=placed?point(p.x,p.y):null;
+  if(group.length===1&&e.buried&&!(o.cmd==='skill'&&o.skill==='infect'))return 'Сначала выйдите на поверхность';
+  if(group.length===1&&e.charge)return 'Идёт зарядка энергопушки';
+  if(o.cmd==='sense')return game.sense(e);
+  if(o.cmd==='radar')return game.radar(e);
+  if(o.cmd==='cannon')return game.orderCannon(e,game.get(o.enemy),pointOrNull);
+  if(o.cmd==='fear')return game.fear(e);
+  if(o.cmd==='skill'&&typeof o.skill==='string')return game.orderSkill(e,o.skill,game.get(o.enemy),pointOrNull);
+  if(o.cmd==='support')return game.orderSupport(e,game.get(o.enemy),pointOrNull);
+  if(o.cmd==='repairTarget')return game.orderRepair(e,game.get(o.enemy),pointOrNull);
+  if(o.cmd==='research'&&typeof o.key==='string')return game.research(e,o.key);
+  if(o.cmd==='produce')return game.produce(e,o.kind);
+  if(o.cmd==='cancel'){game.cancel(e);return '';}
+  if(o.cmd==='rally'&&placed)return game.setRally(e,p,o.node);
+  if(o.cmd==='cloak'&&typeof o.on==='boolean')return game.cloak(group,o.on);
+  if(o.cmd==='pulse')return game.pulse(e);
+  if(o.cmd==='launch')return game.launch(e,game.get(o.enemy));
+  if(o.cmd==='build'&&placed&&(isBuilding(e)||e.kind==='drone')&&['tower','factory','relay','hq','nova'].includes(o.kind)){
+    return game.orderBuild(t,e,o.kind,point(p.x,p.y));
+  }
+  if(o.cmd==='mine'&&e.kind==='drone'&&Number.isInteger(o.node)&&ore[o.node]){
+    game.gather(e,o.node);return '';
+  }
+  if(o.cmd==='idle'&&e.kind==='drone'){game.set(e,'idle');return '';}
+  if(group.some(b=>isBuilding(b)||(!isArmy(b)&&o.cmd!=='move')))return err;
+  if(o.cmd==='hold'){game.command(group,'hold');return '';}
+  if(!placed||!['advance','move','focus'].includes(o.cmd))return err;
+  const other=game.get(o.enemy);
+  if(o.cmd==='focus'&&(!other||other.team===t||!game.visible(other,t)))return 'Цель пропала из вида';
+  game.command(group,o.cmd,p,o.cmd==='focus'?other.id:0);return '';
+}
+function issue(cmd,group,values={}){
+  const order={cmd,ids:group.map(b=>b.id),...values};
+  if(lan.playing&&me!==0){
+    if(cmd==='build'){
+      const problem=game.check(me,values.kind,group[0].race)||game.previewPlace(me,values.kind,values.p);
+      if(problem)return problem;
+    }
+    lan.send(0,{op:'order',order});
+    return '';
+  }
+  return applyOrder(me,order);
+}
+
+const lan={
+  active:false,playing:false,role:'',ip:'',error:'',slots:[],seats:[],backup:null,target:-1,
+  choice:0,area:1,races:{},peer:0,lastSync:0,received:0,latest:0,sequence:0,
+  send(id,msg){bridge.send(id,JSON.stringify(msg));},
+  screen(name){modal=name;lastView='';clearMode();banner=null;},
+  makeSeats(hostRace=0){
+    return [
+      {type:'human',id:0,race:validRace(hostRace)?hostRace:0,level:1},
+      {type:'empty',id:-1,race:(hostRace+1)%3,level:1},
+      {type:'empty',id:-1,race:(hostRace+2)%3,level:1},
+      {type:'empty',id:-1,race:validRace(hostRace)?hostRace:0,level:2}
+    ];
+  },
+  activeSeats(){
+    return this.seats.filter(s=>s&&(s.type==='human'||s.type==='bot'));
+  },
+  enter(){
+    if(!bridge)return;
+    save();
+    this.previous=modal;this.choice=game.s.races[me];this.area=game.s.area;
+    this.error='';this.screen('lan');
+  },
+  host(){
+    this.active=true;this.error='';this.role='host';this.ip='';this.slots=[0];this.peer=0;
+    this.races={0:this.choice};this.seats=this.makeSeats(this.choice);
+    this.screen('lobby');bridge.host();
+  },
+  join(){
+    this.ip='';this.error='';this.screen('join');
+  },
+  connect(){
+    const parts=this.ip.split('.');
+    if(parts.length!==4||parts.some(s=>!/^\d{1,3}$/.test(s)||Number(s)>255)){
+      this.error='Проверьте адрес комнаты';lastView='';return;
+    }
+    this.ip=parts.map(Number).join('.');
+    this.active=true;this.error='';this.role='client';this.slots=[];this.races={};this.seats=[];
+    this.screen('connecting');bridge.join(this.ip);
+  },
+  leave(reason=''){
+    if(this.active)bridge.close();
+    this.active=false;this.playing=false;this.role='';this.ip='';this.slots=[];this.seats=[];this.target=-1;
+    if(this.backup){
+      const b=this.backup;
+      me=0;configureMap(b.game.s.players||2,b.game.s.area);game=b.game;selected=b.selected;speed=b.speed;
+      Object.assign(cam,b.cam);constrain();this.backup=null;
+    }else if(game?.s){
+      configureMap(game.s.players||2,game.s.area);
+    }
+    transition=0;carry=0;resetTouches();lastTick=performance.now();
+    this.error=reason;
+    this.screen(reason?'lan':this.previous||'');
+  },
+  back(){
+    if(modal==='join'){this.error='';this.screen('lan');}
+    else if(!this.playing||game.s.result)this.leave();
+    else if(modal==='leave')this.screen('netMenu');
+    else if(modal==='netMenu')closeModal();
+    else if(mode)clearMode();
+    else this.screen('netMenu');
+  },
+  room(){
+    this.send(-1,{op:'room',seats:this.seats,area:this.area});
+    lastView='';
+  },
+  ready(){
+    const list=this.activeSeats();
+    return this.role==='host'&&list.length>=2&&list.length<=4&&list.every(s=>
+      validRace(s.race)&&(s.type!=='bot'||(Number.isInteger(s.level)&&s.level>=0&&s.level<LEVELS.length)));
+  },
+  start(){
+    if(!this.ready())return;
+    const list=this.activeSeats();
+    this.slots=list.map(s=>s.type==='human'?s.id:-1);
+    const races=list.map(s=>s.race);
+    const botLevels={};
+    list.forEach((s,ti)=>{if(s.type==='bot')botLevels[ti]=s.level;});
+    bridge.lock();
+    this.begin(0,new Match(1,null,list.length,races,this.area,false,botLevels));
+    this.broadcast();
+  },
+  begin(t,match){
+    this.backup={game,selected:[...selected],cam:{...cam},speed};
+    this.playing=true;this.target=-1;this.lastSync=0;this.received=elapsed;this.sequence=0;this.latest=0;
+    game=match;this.area=match.s.area;me=t;speed=1;transition=0;
+    resetTouches();cameraStart();closeModal();toast(TEAM[t]+' · '+game.race(t).name,PAINT[t]);
+  },
+  broadcast(){
+    const fx=game.effects.filter(f=>!f.sent&&f.type!=='waypoint'&&f.type!=='target');
+    for(const f of fx)f.sent=true;
+    // Paths and cooldown bookkeeping stay on the host.
+    const bodies=game.all.map(b=>{
+      const {trail,repath,pace,...unit}=b;
+      unit.x=Math.round(unit.x*10)/10;unit.y=Math.round(unit.y*10)/10;
+      return unit;
+    });
+    const seq=++this.sequence;
+    const {guardSeed,botsBrain,...publicState}=game.s;
+    // Omit undetected cloaked and buried units entirely from each active opponent's packets.
+    for(let t=1;t<this.slots.length;t++){
+      const peerId=this.slots[t];
+      if(peerId<=0)continue;
+      const observing=game.s.removed.includes(t);
+      const known=observing?bodies:bodies.filter(b=>!game.hidden(b,t));
+      const state={...publicState,bodies:known};
+      this.send(peerId,{op:'state',n:seq,slots:this.slots,state,fx});
+    }
+    this.lastSync=elapsed;
+  },
+  snapshot(m){
+    const s=m.state;
+    if(!s||!validArea(s.area)||![2,3,4].includes(s.players)||!Array.isArray(s.bodies)||s.bodies.length>2000||
+       !Array.isArray(m.slots)||!Array.isArray(m.fx)||!Number.isInteger(m.n))throw Error('state');
+    const t=m.slots.indexOf(this.peer);
+    if(t<1||t>=s.players||m.slots.length!==s.players||!Array.isArray(s.removed)||
+       !Array.isArray(s.races)||s.races.length!==s.players||!s.races.every(validRace)||
+       !Array.isArray(s.tech)||s.tech.length!==s.players||!s.tech.every(v=>v&&typeof v==='object')||
+       !Array.isArray(s.bonuses)||!s.bonuses.every(b=>b&&Object.prototype.hasOwnProperty.call(buffs,b.kind)&&Number.isFinite(b.readyAt))||
+       !Array.isArray(s.strikes)||!s.strikes.every(v=>v&&Number.isFinite(v.x)&&Number.isFinite(v.y)&&Number.isFinite(v.at))||
+       !Array.isArray(s.stock)||s.stock.length!==s.players||!s.stock.every(pair=>Array.isArray(pair)&&
+       pair.length===2&&pair.every(Number.isFinite))||!Array.isArray(s.kills)||!Number.isFinite(s.time)||
+       !Number.isInteger(s.winner)||s.winner< -1||s.winner>=s.players)throw Error('room');
+    if(this.playing&&(m.n<=this.latest||game.s.result))return;
+    const maxMines=depositCount(s.players,s.area);
+    if(!s.bodies.every(b=>b&&Number.isInteger(b.team)&&b.team>=0&&b.team<s.players&&
+       validRace(b.race)&&!(b.race===0&&b.kind==='escort')&&
+       Object.prototype.hasOwnProperty.call(units,b.kind)&&Number.isFinite(b.x)&&Number.isFinite(b.y)&&
+       Number.isInteger(b.id)&&Number.isFinite(b.hp)&&Number.isFinite(b.dir)&&
+       Number.isInteger(b.mine)&&b.mine>=-1&&b.mine<maxMines&&
+       Array.isArray(b.queue)&&b.queue.length<=(b.kind==='cruiser'?10:5)&&b.queue.every(k=>catalog(b.kind,b.race).includes(k))))throw Error('body');
+    if(s.winner>=0&&!s.removed.length)throw Error('result');
+    s.result=s.winner<0?null:t===s.winner?'win':'lose';
+    if(!this.playing){
+      this.slots=m.slots;this.begin(t,new Match(1,s));
+    }else{
+      if(t!==me||s.players!==game.s.players||s.area!==game.s.area)throw Error('state');
+      for(const b of s.bodies){
+        const old=game.get(b.id);
+        if(old&&!isBuilding(b)&&dist(b,old)<50){
+          b.endX=b.x;b.endY=b.y;b.x=old.x;b.y=old.y;
+        }
+      }
+      const oldBuildings=game.buildings;
+      game.s=s;
+      game.byId=new Map(game.all.map(e=>[e.id,e]));
+      game.buildings=game.all.filter(isBuilding);
+      if(oldBuildings.length!==game.buildings.length||game.buildings.some((b,i)=>oldBuildings[i].id!==b.id)){
+        game.nav=new Navigation(game.buildings);
+      }
+    }
+    this.latest=m.n;this.received=elapsed;
+    for(const f of m.fx){
+      if(f.type==='income'&&f.team!==t)continue;
+      f.processed=false;game.effects.push(f);
+    }
+  },
+  animate(dt){
+    const alpha=Math.min(1,dt/Math.max(.001,.125-(elapsed-this.received)+dt));
+    for(const b of game.all)if(b.endX!==undefined){
+      b.x+=(b.endX-b.x)*alpha;b.y+=(b.endY-b.y)*alpha;
+    }
+    for(const f of game.effects)f.t+=dt;
+    game.effects=game.effects.filter(f=>f.t<f.life);game.alarm=Math.max(0,game.alarm-dt);
+    if(!game.s.result&&elapsed-this.received>18)this.leave('Ведущий не отвечает');
+  },
+  dispatch(ev){
+    const host=this.role==='host';
+    if(ev.type==='error'){
+      if(this.playing&&game.s.result){bridge.close();this.active=false;return;}
+      this.leave(ev.message||'Связь потеряна');return;
+    }
+    if(ev.type==='host'&&host){this.ip=ev.ip;lastView='';return;}
+    if(ev.type==='joined'&&!host){this.peer=ev.id;this.send(0,{op:'race',race:this.choice});this.screen('lobby');return;}
+    if(ev.type==='join'&&host){
+      if(this.playing){this.send(ev.id,{op:'full'});return;}
+      if(!this.seats.some(s=>s.type==='human'&&s.id===ev.id)){
+        let idx=this.seats.findIndex((s,i)=>i>0&&s.type==='empty');
+        if(idx<0){
+          for(let i=this.seats.length-1;i>=1;i--)if(this.seats[i].type==='bot'){idx=i;break;}
+        }
+        if(idx<0){this.send(ev.id,{op:'full'});return;}
+        this.seats[idx]={type:'human',id:ev.id,race:0,level:this.seats[idx].level??1};
+      }
+      this.room();return;
+    }
+    if(ev.type==='left'&&host){
+      if(!this.playing){
+        const idx=this.seats.findIndex(s=>s.type==='human'&&s.id===ev.id);
+        if(idx>=1){
+          this.seats[idx]={type:'empty',id:-1,race:idx%3,level:1};
+          this.room();
+        }
+        return;
+      }
+      const t=this.slots.indexOf(ev.id);
+      if(t>=1&&!game.s.result){
+        game.eliminate(t);game.removeDead();
+        this.broadcast();
+      }
+      return;
+    }
+    if(ev.type!=='data')return;
+    let m;
+    try{m=JSON.parse(ev.data);}catch(e){return;}
+    if(!m)return;
+    if(host){
+      if(!this.playing&&m.op==='race'&&validRace(m.race)){
+        const seat=this.seats.find(s=>s.type==='human'&&s.id===ev.id);
+        if(seat){seat.race=m.race;this.room();}
+        return;
+      }
+      const t=this.slots.indexOf(ev.id);
+      if(this.playing&&t>0&&m.op==='order'){
+        const reason=applyOrder(t,m.order);
+        if(reason)this.send(ev.id,{op:'note',text:reason,sound:'error'});
+      }
+    }else if(m.op==='room'&&!this.playing&&Array.isArray(m.seats)&&m.seats.length===4){
+      this.seats=m.seats.map((s,i)=>{
+        const type=i===0?'human':['human','bot','empty'].includes(s?.type)?s.type:'empty';
+        const race=validRace(s?.race)?s.race:i%3;
+        const level=Number.isInteger(s?.level)&&s.level>=0&&s.level<LEVELS.length?s.level:1;
+        const id=Number.isInteger(s?.id)?s.id:-1;
+        return {type,id,race,level};
+      });
+      this.area=validArea(m.area)?m.area:1;lastView='';
+    }else if(m.op==='state')this.snapshot(m);
+    else if(m.op==='full')this.leave('В комнате нет мест или бой уже начался');
+    else if(m.op==='note'&&this.playing)game.notify(m.text,m.sound,me);
+  },
+  poll(){
+    if(!this.active)return;
+    try{
+      for(const ev of JSON.parse(bridge.poll())){
+        if(!this.active)break;
+        this.dispatch(ev);
+      }
+    }catch(err){
+      if(this.role==='client')this.leave('Ошибка соединения с ведущим');
+    }
+  }
+};
+
+function lanKey(key){
+  if(key==='Backspace')lan.ip=lan.ip.slice(0,-1);
+  else if(lan.ip.length<15)lan.ip+=key;
+  lan.error='';lastView='';
+}
+function networkMenu(){
+  const isLobby=modal==='lobby';
+  const w=isLobby?724:588,h=isLobby?452:424;
+  const x=sw/2,t=sh/2-h/2,l=x-w/2;
+  if(!panelTx){
+    hits=[];zone('shade',0,0,sw,sh,null);
+    fill(0,0,sw,sh,'#020c1ccc');
+  }
+  plate(l-4,t-4,w+8,h+8,'#050d1c','#30465c',20,3);
+  plate(l,t,w,h,grad(t,h,'#1c334c','#0a192b'),'#6889a0',18,1.4);
+  line(x-76,t,x+76,t,CYAN,3);
+  const text=(str,y,size=17,col=WHITE,face='Exo')=>label(str,x,t+y,size,col,'center',face,w-45);
+  const button=(id,str,cx,y,width,height,fn,tint='')=>{
+    const left=x+cx-width/2,top=t+y-height/2;
+    btn(id,left,top,width,height,fn,tint);
+    label(str,x+cx,t+y+1,19,tint||WHITE,'center','Exo',width-15);
+  };
+  const back=()=>lan.back();
+  const head={lan:'Локальная сеть',join:'Адрес ведущего',connecting:'Подключение',lobby:'Комната (до 4 участников)',netMenu:'Сетевая игра',leave:'Выйти из боя?'};
+  text(head[modal].toUpperCase(),isLobby?31:39,isLobby?24:26,CYAN,'Russo');
+  if(modal==='lan'){
+    text('Версия 2.0 · общая сеть Wi-Fi · до 4 игроков и боты ИИ.',76,17,DIM);
+    for(let i=0;i<3;i++){
+      const r=RACES[i],left=x+(i-1)*176-82;
+      btn('lanRace'+i,left,t+101,164,90,()=>{lan.choice=i;},lan.choice===i?CYAN:'');
+      imageUnit('tank',0,7,left+82,t+131,1.55,i);
+      label(r.name,left+82,t+170,17,lan.choice===i?r.color:WHITE,'center','Russo');
+    }
+    text(RACES[lan.choice].ability,214,17,RACES[lan.choice].color);
+    button('host','Создать комнату',-134,269,254,57,()=>lan.host(),CYAN);
+    button('join','Подключиться',134,269,254,57,()=>lan.join());
+    text(lan.error||'Каждый за себя  •  Пустые слоты можно заполнить ботами',327,16,lan.error?GOLD:DIM);
+    button('netBack','Назад',0,376,235,49,back);
+  }else if(modal==='join'){
+    plate(l+33,t+68,w-66,54,'#071523','#5888a2',8);
+    text(lan.ip||'Введите IP с экрана ведущего',95,lan.ip?25:17,lan.ip?WHITE:DIM,lan.ip?'Russo':'Exo');
+    const keys=['1','2','3','4','5','6','7','8','9','.','0','Backspace'];
+    keys.forEach((key,i)=>{
+      button('key'+key,key==='Backspace'?'Стереть':key,(i%4-1.5)*132,161+Math.floor(i/4)*60,122,51,()=>lanKey(key));
+    });
+    text(lan.error||'Адрес состоит из четырёх чисел через точку',329,15,lan.error?GOLD:DIM);
+    button('netBack','Назад',-175,377,170,54,back);
+    button('connect','Подключиться',91,377,337,54,()=>lan.connect(),CYAN);
+  }else if(modal==='connecting'){
+    text(lan.ip,165,27,WHITE,'Russo');
+    text('Ожидание ответа ведущего…',212,17,DIM);
+    button('netBack','Отмена',0,357,245,55,back);
+  }else if(modal==='lobby'){
+    const host=lan.role==='host';
+    const seats=lan.seats.length===4?lan.seats:lan.makeSeats(lan.choice);
+    const activeList=seats.filter(s=>s&&(s.type==='human'||s.type==='bot'));
+    const count=activeList.length;
+    plate(l+18,t+50,w-36,38,'#071525','#395c78',7,1.2);
+    label(host?'IP комнаты:':'Адрес ведущего:',l+32,t+69,15,DIM,'left','Exo',138);
+    label(lan.ip||'Подключение…',l+165,t+69,20,WHITE,'left','Russo',260);
+    label('Участников: '+count+' / 4',l+w-32,t+69,15,CYAN,'right','Russo',170);
+
+    const cw=163,ch=222,top=t+98;
+    for(let i=0;i<4;i++){
+      const seat=seats[i]||{type:'empty',id:-1,race:i%3,level:1};
+      const activeIdx=(seat.type==='human'||seat.type==='bot')?activeList.indexOf(seat):-1;
+      const col=activeIdx>=0?PAINT[activeIdx]:'#46607b';
+      const cardL=l+18+i*175,cx=cardL+cw/2;
+      const self=seat.type==='human'&&seat.id===(host?0:lan.peer);
+      plate(cardL,top,cw,ch,'#08182b',col,8,self?1.9:1.3);
+      if(activeIdx>=0){
+        const race=validRace(seat.race)?seat.race:0;
+        const level=Number.isInteger(seat.level)&&seat.level>=0&&seat.level<LEVELS.length?seat.level:1;
+        const canRemoveBot=host&&seat.type==='bot';
+        label(TEAM[activeIdx],canRemoveBot?cardL+12:cx,top+20,16,col,canRemoveBot?'left':'center','Russo',canRemoveBot?112:145);
+        if(canRemoveBot){
+          btn('rmBot'+i,cardL+cw-33,top+5,28,27,()=>{
+            seat.type='empty';seat.id=-1;lan.room();
+          },RED,true);
+          glyph('close',cardL+cw-19,top+18.5,RED,.65);
+        }
+        const roleTxt=seat.type==='bot'?'ИИ · Бот':(i===0?'Ведущий':'Игрок')+(self?' · Вы':'');
+        label(roleTxt,cx,top+41,13.5,seat.type==='bot'?GOLD:self?CYAN:DIM,'center','Exo',145);
+        glow(cx,top+85,34,col,.16);
+        imageUnit('tank',activeIdx,7,cx,top+85,1.36,race);
+
+        const canEditRace=self||(host&&seat.type==='bot');
+        if(canEditRace){
+          btn('seatRace'+i,cardL+9,top+125,145,36,()=>{
+            const next=(race+1)%3;
+            if(host){
+              seat.race=next;
+              if(self)lan.choice=next;
+              lan.room();
+            }else{
+              lan.choice=next;
+              lan.send(0,{op:'race',race:next});
+            }
+          },'',true);
+          label(RACES[race].name,cx-5,top+143,15,RACES[race].color,'center','Russo',116);
+          label('›',cardL+142,top+143,17,CYAN,'center');
+        }else{
+          plate(cardL+9,top+125,145,36,'#061220','#294158',5);
+          label(RACES[race].name,cx,top+143,15,RACES[race].color,'center','Russo',132);
+        }
+
+        if(seat.type==='bot'){
+          if(host){
+            btn('seatDiff'+i,cardL+9,top+170,145,41,()=>{
+              seat.level=(level+1)%LEVELS.length;lan.room();
+            },'',true);
+            diffLabel(level,cx-5,top+190.5,14.5,WHITE,'center',118);
+            label('›',cardL+142,top+190,17,CYAN,'center');
+          }else{
+            plate(cardL+9,top+170,145,41,'#061220','#294158',5);
+            diffLabel(level,cx,top+190.5,14.5,WHITE,'center',132);
+          }
+        }else{
+          plate(cardL+9,top+170,145,41,'#061220','#243e54',5);
+          label('Человек · Wi-Fi',cx,top+190.5,13.5,LIME,'center','Exo',132);
+        }
+      }else{
+        label('Слот '+(i+1),cx,top+22,15.5,'#6f8ca8','center','Russo');
+        glyph('fix',cx,top+75,'#4b6683',.82);
+        label('Свободно',cx,top+109,16,DIM,'center');
+        label('Ждём игрока Wi-Fi',cx,top+133,12.5,'#6c87a1','center','Exo',145);
+        if(host){
+          btn('addBot'+i,cardL+9,top+163,145,48,()=>{
+            seat.type='bot';seat.id=-1;
+            if(!validRace(seat.race))seat.race=i%3;
+            if(!Number.isInteger(seat.level)||seat.level<0||seat.level>=LEVELS.length)seat.level=1;
+            lan.room();
+          },CYAN,true);
+          label('+ Бот (ИИ)',cx,top+187,15.5,CYAN,'center','Russo',132);
+        }else{
+          label('или бота от ведущего',cx,top+153,12.5,'#6c87a1','center','Exo',145);
+        }
+      }
+    }
+    if(host)button('lanArea','Карта   ·   '+mapTitle(lan.area)+'    ›',0,352,360,44,()=>{
+      lan.area=nextArea(lan.area);lan.room();
+    },CYAN);
+    else text('Карта: '+mapTitle(lan.area)+'    •    Ждём старта ведущим',352,16.5,DIM);
+    if(lan.ready()){
+      const word=count===1?'участник':count<5?'участника':'участников';
+      button('netBack','Закрыть',-192,412,196,52,back);
+      button('startLan','Начать бой  •  '+count+' '+word,98,412,364,52,()=>lan.start(),CYAN);
+    }else button('netBack',host?'Закрыть комнату':'Выйти',0,412,266,52,back);
+  }else if(modal==='netMenu'){
+    const botEntries=game.s.bots?Object.entries(game.s.bots):[];
+    text(TEAM[me]+'   /   '+(me===0?'Ведущий':'Игрок '+(me+1))+'   /   '+timer(game.s.time),84,20,PAINT[me],'Russo');
+    if(botEntries.length){
+      const botSummary=botEntries.map(([ti,lv])=>TEAM[Number(ti)]+' ('+LEVELS[Number(lv)]+' '+(Number(lv)+1)+')').join(', ');
+      text('Боты: '+botSummary,120,15.5,GOLD);
+    }else{
+      text('Бой продолжается, пока открыто меню.',120,17,GOLD);
+    }
+    text(game.race(me).name+'   /   '+game.race(me).ability,154,16,DIM);
+    button('resume','Продолжить',0,215,350,55,closeModal,CYAN);
+    button('sound',audio.on?'Звук вкл.':'Звук выкл.',-91,285,168,55,()=>{audio.on=!audio.on;audio.start();});
+    button('shaders',shaders.label(),91,285,168,55,()=>{shaders.toggle();lastView='';},shaders.level>=2?CYAN:'');
+    button('leave','Выйти из боя',0,355,350,55,()=>lan.screen('leave'));
+  }else{
+    text(me===0?'Вы ведущий. Игра завершится для всех.':'Ваша команда покинет поле боя.',137,20,GOLD);
+    text('Вернуться в этот сетевой бой не получится.',176,17,DIM);
+    button('resume','Остаться',0,265,354,56,closeModal,CYAN);
+    button('confirmLeave','Выйти из боя',0,343,354,56,()=>lan.leave(),RED);
+  }
+}
+

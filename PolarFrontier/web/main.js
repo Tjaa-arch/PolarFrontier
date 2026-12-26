@@ -1,0 +1,463 @@
+'use strict';
+const KEY='polarFrontier.v1';
+let lastView='',ready=false,lastTick=0,carry=0,lastSave=0,transition=0,saved=false;
+let drag=null,pointers=new Map(),pinch=null,lastTap=null;
+function save(){
+  if(!game||lan.playing)return;
+  try{
+    localStorage.setItem(KEY,JSON.stringify({state:game.s,cam,selected,speed,sound:audio.on}));
+    saved=true;
+  }catch(e){saved=false;}
+  lastSave=elapsed;
+}
+function select(list){
+  clearMode();
+  selected=list.filter(e=>e&&e.team===me&&e.hp>0).map(e=>e.id);
+}
+function clearMode(){mode='';cursor=null;plan='';quickSpec=null;}
+function setMode(type,kind=''){mode=type;plan=kind;cursor=null;quickSpec=null;}
+function focusArmy(list){
+  let center=list[0],best=0;
+  for(const b of list){
+    const count=list.filter(e=>dist(b,e)<195).length;
+    if(count>best){best=count;center=b;}
+  }
+  centerOn(center);
+}
+function selectAll(){
+  const army=game.all.filter(e=>e.team===me&&isArmy(e));
+  if(!army.length){toast('Закажите боевые машины на заводе',GOLD);return;}
+  select(army);focusArmy(army);
+}
+function baseView(){
+  const north=basePos[me].y<H/2;
+  return basePoint(me,316,north?685:668);
+}
+function home(){
+  const bases=game.bases(me);
+  const b=bases[(bases.indexOf(view()[0])+1)%bases.length];
+  if(b){select([b]);centerOn(dist(b,basePos[me])<4?baseView():b);}
+}
+function toast(text,color=CYAN){banner={text,color,end:elapsed+2.1};}
+function warn(reason){audio.play('error');toast(reason,GOLD);}
+function startAction(e,k){
+  if(units[k].building){
+    const err=game.check(me,k,e.race);
+    if(err){warn(err);return;}
+    setMode('place',k);
+    const q=screenPos(e);
+    if(q.x<0||q.x>sw||q.y<50||q.y>sh-105)centerOn(e);
+    return;
+  }
+  const err=issue('produce',[e],{kind:k});
+  if(err)warn(err);
+}
+function send(group,order,p,id=0){
+  const error=issue(order,group,{p:point(p.x,p.y),enemy:id});
+  if(error){warn(error);return;}
+  game.emit(id||order==='advance'?'target':'waypoint',p,{},.71);
+  if(order==='advance'&&p===objective())toast('Штурм вражеского штаба',GOLD);
+  audio.play('move');clearMode();
+}
+function openModal(which){
+  if(lan.playing&&which==='pause'){lan.screen('netMenu');return;}
+  const previous=modal;modal=which;
+  if(which==='help')helpPage=0;
+  if(which==='level'){
+    setup={race:game.s.races[0],opponent:game.s.races[1],level:game.s.level,area:game.s.area,
+      creative:Boolean(game.s.creative),back:previous};
+  }
+  clearMode();banner=null;lastView='';save();
+}
+function closeModal(){modal='';creativePad=null;lastView='';lastTick=performance.now();carry=0;}
+function newGame(lvl,races=game.s.races,fieldArea=game.s.area,creative=false){
+  game=new Match(lvl,null,0,races,fieldArea,creative);lan.target=-1;
+  cameraStart(); speed=1;
+  banner=null;transition=0;
+  closeModal();
+  if(creative)toast('Творческий режим · кнопка «Пульт» открывает настройки',GOLD);
+  save();
+}
+function cameraStart(){
+  cam.zoom=.916;centerOn(baseView());
+  select([game.all.find(e=>e.team===me&&e.kind==='factory')]);
+}
+function restore(){
+  try{
+    const data=JSON.parse(localStorage.getItem(KEY));
+    if(data&&data.state&&data.state.bodies.length){
+      game=new Match(1,data.state);
+      Object.assign(cam,data.cam);constrain();
+      selected=data.selected; speed=data.speed; audio.on=data.sound;
+      if(game.s.result)modal=game.s.result;
+      else if(game.s.engaged)modal='pause';
+      return;
+    }
+  }catch(e){/* Recovery starts a fresh local match. */}
+  game=new Match(1,null,0,[0,1]);cameraStart();
+}
+function resetTouches(){
+  drag=null;pointers.clear();pinch=null;marquee=null;pressed='';
+}
+window.gameBack=function(){
+  resetTouches();
+  if(!game)return false;
+  if(lan.playing||lan.active||modal==='lan'||modal==='join'){lan.back();return true;}
+  if(modal==='creative'){
+    if(creativePad){creativePad=null;lastView='';return true;}
+    closeModal();return true;
+  }
+  if(modal==='level')modal=setup.back;
+  else if(modal==='help')openModal('pause');
+  else if(modal==='pause'||game.s.result){save();return false;}
+  else if(mode)clearMode();
+  else openModal('pause');
+  return true;
+};
+function background(){
+  if(!ready)return;
+  resetTouches();
+  if(!modal&&!lan.playing)openModal(game.s.result||'pause'); else save();
+  if(audio.ctx&&audio.ctx.state==='running')audio.ctx.suspend().catch(()=>{});
+}
+function inScreen(b){
+  const p=screenPos(b);return p.x>=safe.l&&p.y>52&&p.x<sw-safe.r&&p.y<sh-100;
+}
+function entityAt(at){
+  let candidate=null,best=Infinity;
+  for(const b of game.all){
+    if(!game.visible(b))continue;
+    const a=stats(b.kind,b.race),height=a.building?sprite(b.kind,b.team,b.race).height/ART_SCALE:a.air?30:0;
+    const centerY=b.y-(a.building?.21*height:a.air?12:0);
+    const dx=(at.x-b.x)/Math.max(a.r+4,20/z), dy=(at.y-centerY)/Math.max(a.building?height*.5:a.r+4,20/z);
+    const score=sq(dx)+sq(dy);
+    if(score<=1.15&&score<best){candidate=b;best=score;}
+  }
+  return candidate;
+}
+function aimEntityAt(at,ok){
+  const direct=entityAt(at);
+  if(direct&&ok(direct))return direct;
+  let candidate=null,best=Infinity;
+  for(const b of game.all){
+    if(!game.visible(b)||!ok(b))continue;
+    const a=stats(b.kind,b.race),height=a.building?sprite(b.kind,b.team,b.race).height/ART_SCALE:a.air?30:0;
+    const centerY=b.y-(a.building?.21*height:a.air?12:0);
+    const pad=Math.max(a.r+14,34/z);
+    const dx=(at.x-b.x)/pad, dy=(at.y-centerY)/Math.max(a.building?height*.58+10:pad,34/z);
+    const score=sq(dx)+sq(dy);
+    if(score<=1.25&&score<best){candidate=b;best=score;}
+  }
+  return candidate;
+}
+function pickQuickActor(e,at){
+  if(!quickSpec||!e||e.kind!==quickSpec.kind||e.race!==quickSpec.race)return e;
+  const list=game.all.filter(u=>u.team===me&&u.kind===quickSpec.kind&&u.race===quickSpec.race&&
+    u.hp>0&&!u.build&&!u.illusion&&!u.parent&&specReady(u,quickSpec.kind,quickSpec.race));
+  if(list.length<=1)return e;
+  const best=pickSpecUnit(list,at);
+  if(best&&best!==e)selected=[best.id];
+  return best||e;
+}
+function fieldTap(p){
+  const at=worldPos(p),group=view(),b=entityAt(at);
+  if(mode==='creativePlace'){
+    const cr=game.s.creative||{},pt=cr.placeTeam||0;
+    const pr=validRace(cr.placeRace)?cr.placeRace:game.s.races[pt];
+    const err=game.creativeSpawn(plan,pt,at,pr);
+    if(err){warn(err);cursor=at;return;}
+    cursor=at;audio.play('ready');save();return;
+  }
+  let e=group[0];
+  if(!e)return;
+  const dep=ore.find(o=>Math.hypot(o.x-at.x,(o.y-7-at.y)*1.25)<(o.type?28:24));
+  if(mode==='skill'){
+    e=pickQuickActor(e,at);
+    const target=aimEntityAt(at,q=>game.canAim(e,q,plan));
+    const err=issue('skill',[e],target?{skill:plan,enemy:target.id}:{skill:plan,p:point(at.x,at.y)});
+    if(err){warn(err);return;}
+    const walking=Boolean(e.cast)||(lan.playing&&me!==0&&dist(e,target||at)>skills[plan].range+(target?units[target.kind].r:0));
+    game.emit(target?'target':'waypoint',target||at,{},.75);
+    if(walking)toast('В пути · '+skills[plan].name);
+    clearMode();audio.play(walking?'move':'ready');return;
+  }
+  if(mode==='cannon'){
+    e=pickQuickActor(e,at);
+    const target=aimEntityAt(at,q=>q.team!==me);
+    const err=issue('cannon',[e],target?{enemy:target.id}:{p:point(at.x,at.y)});
+    if(err){warn(err);return;}
+    const walking=Boolean(e.cast)||(lan.playing&&me!==0&&dist(e,target||at)>CANNON_RANGE);
+    game.emit('target',target||at,{},.75);
+    if(walking)toast('В пути · Энергопушка',GOLD);
+    audio.play(walking?'move':'ready');
+    clearMode();return;
+  }
+  if(mode==='field'){
+    e=pickQuickActor(e,at);
+    const target=aimEntityAt(at,q=>q.team===me&&!q.illusion&&!q.build);
+    const err=issue('support',[e],target?{enemy:target.id}:{p:point(at.x,at.y)});
+    if(err){warn(err);return;}
+    const walking=Boolean(e.cast)||(lan.playing&&me!==0&&dist(e,target||at)>FIELD_RADIUS-14);
+    game.emit('waypoint',target||at,{},.75);
+    toast(walking?'В пути · Поле лечения':'Поле лечения активно',LIME);
+    audio.play(walking?'move':'ready');
+    clearMode();return;
+  }
+  if(mode==='repair'){
+    e=pickQuickActor(e,at);
+    const target=aimEntityAt(at,q=>q!==e&&q.team===me&&!q.illusion&&!q.build&&!q.cloaked&&!q.buried&&q.hp<game.maxHP(q));
+    const err=issue('repairTarget',[e],target?{enemy:target.id}:{p:point(at.x,at.y)});
+    if(err){warn(err);return;}
+    game.emit('waypoint',target||at,{},.75);
+    toast(target?'Ремонт · '+game.name(target.kind,me,target.race):'В пути · Авторемонт',LIME);
+    audio.play('move');
+    clearMode();return;
+  }
+  if(mode==='strike'){
+    const target=aimEntityAt(at,q=>q.team!==me&&isBuilding(q));
+    if(!target){
+      warn('Нужно видимое здание врага. Разведайте цель шпионом');return;
+    }
+    const reason=issue('launch',[e],{enemy:target.id});
+    if(reason){warn(reason);return;}
+    audio.play('heavy');clearMode();return;
+  }
+  if(mode==='place'){
+    const before=game.buildings.length;
+    const failure=issue('build',[e],{kind:plan,p:at});
+    if(failure){warn(failure);cursor=at;return;}
+    const builtNow=game.buildings.length>before;
+    if(!builtNow&&plan==='hq'){
+      game.emit('waypoint',at,{},.8);
+      toast('Дрон идёт строить штаб',LIME);
+      audio.play('move');
+    }else{
+      toast(units[plan].name+' строится');
+      audio.play('ready');
+    }
+    clearMode();return;
+  }
+  if(mode==='rally'){
+    const node=e.kind==='hq'&&dep?dep.i:undefined;
+    const reason=issue('rally',[e],{p:at,node});
+    if(reason){warn(reason);return;}
+    toast(node===undefined?'Точка сбора назначена':'Новые дроны начнут добычу · '+MINE_NAMES[dep.type]);
+    clearMode();audio.play('move');return;
+  }
+  if(mode==='advance'){send(group,'advance',at);return;}
+  if(e.repair&&b&&b!==e&&b.team===me&&!b.illusion&&!b.build&&!b.cloaked&&!b.buried&&b.hp<game.maxHP(b)){
+    const err=issue('repairTarget',[e],{enemy:b.id});
+    if(err)warn(err);else toast('Ремонт · '+game.name(b.kind,me,b.race));
+    return;
+  }
+  if(b&&b.team===me){
+    if(b.parent){select([game.get(b.parent)]);return;}
+    if(isArmy(b)&&lastTap&&lastTap.kind===b.kind&&elapsed-lastTap.time<.36){
+      select(game.all.filter(q=>q.kind===b.kind&&q.race===b.race&&q.team===me&&inScreen(q)&&!q.parent));
+    }else select([b]);
+    lastTap={kind:b.kind,time:elapsed};audio.play('ok');return;
+  }
+  lastTap=null;
+  if(e.kind==='drone'&&!e.illusion&&dep){
+    issue('mine',[e],{node:dep.i});game.emit('waypoint',dep,{},.7);audio.play('move');return;
+  }
+  if(b&&b.team!==me&&isArmy(e)){send(group,'focus',b,b.id);return;}
+  if(!isBuilding(e)){
+    const base=enemyBases().find(b=>dist(at,b)<64);
+    if(isArmy(e)&&base)send(group,'advance',base);
+    else send(group,'move',at);
+    return;
+  }
+  if(dep)toast('Выберите дрона и коснитесь месторождения');
+  else if(b&&b.team!==me)toast('Выберите армию, затем цель');
+  else if(e.kind==='tower')toast('Турель автоматически атакует цели в радиусе');
+  else if(e.kind==='relay')toast('Реактор добавляет 8 мест для техники');
+  else if(e.kind==='factory')toast('Коснитесь машины внизу, чтобы добавить её в очередь');
+  else toast('Выберите постройку или закажите дрона внизу');
+}
+function mapPan(p){
+  const {x,y,w,h}=mapBox;centerOn({x:(p.x-x)*W/w,y:(p.y-y)*H/h});
+}
+function loc(ev){
+  const rect=canvas.getBoundingClientRect();
+  return {x:(ev.clientX-rect.left)/scale,y:(ev.clientY-rect.top)/scale};
+}
+function gesture(){
+  const [a,b]=Array.from(pointers.values());
+  return {dist:Math.max(5,Math.hypot(b.x-a.x,b.y-a.y)),pos:point((b.x+a.x)/2,(b.y+a.y)/2)};
+}
+function down(ev){
+  if(!ready||(game.s.result&&!modal))return;
+  ev.preventDefault();audio.start();
+  if(canvas.setPointerCapture)canvas.setPointerCapture(ev.pointerId);
+  const p=loc(ev);
+  pointers.set(ev.pointerId,p);
+  if(pointers.size>1){
+    drag=null;marquee=null;pressed='';
+    if(!modal)pinch=gesture();return;
+  }
+  const button=hit(p);
+  drag={start:p,prev:p,button,at:performance.now(),moved:false};
+  if(button){
+    pressed=button.id;
+    if(pressed==='map')mapPan(p);
+  }else if(mode==='place'||mode==='creativePlace')cursor=worldPos(p);
+}
+function move(ev){
+  const p=loc(ev);
+  if(!pointers.has(ev.pointerId)){
+    if((mode==='place'||mode==='creativePlace')&&ev.pointerType==='mouse')cursor=worldPos(p);
+    return;
+  }
+  pointers.set(ev.pointerId,p);
+  if(pinch&&pointers.size>=2){
+    const cur=gesture();
+    zoomAt(cur.dist/pinch.dist,pinch.pos);
+    centerOn({x:cam.x-(cur.pos.x-pinch.pos.x)/z,y:cam.y-(cur.pos.y-pinch.pos.y)/z});
+    pinch=cur;return;
+  }
+  if(!drag)return;
+  const a=drag.start;
+  if(!drag.moved&&Math.hypot(p.x-a.x,p.y-a.y)<8)return;
+  if(!marquee&&!drag.moved&&!drag.button&&!mode&&performance.now()-drag.at>340)
+    marquee={x:a.x,y:a.y,x2:p.x,y2:p.y};
+  drag.moved=true;
+  if(drag.button){
+    if(drag.button.id==='map')mapPan(p);
+    else if(!hit(p)||hit(p).id!==pressed)pressed='';
+  }else if(marquee){marquee.x2=p.x;marquee.y2=p.y;}
+  else centerOn({x:cam.x-(p.x-drag.prev.x)/z,y:cam.y-(p.y-drag.prev.y)/z});
+  drag.prev=p;
+}
+function up(ev){
+  if(!pointers.has(ev.pointerId))return;
+  pointers.delete(ev.pointerId);
+  if(pinch){if(pointers.size<2)pinch=null;return;}
+  if(!drag)return;
+  const p=loc(ev), old=drag;drag=null;pressed='';
+  if(!modal&&(!old.button||!['pause','mission','lan','setup','creative'].includes(old.button.id)))game.s.engaged=true;
+  if(marquee){
+    const {x,y,x2,y2}=marquee;marquee=null;
+    const list=game.all.filter(e=>{
+      const v=screenPos(e);
+      return isArmy(e)&&e.team===me&&(v.x-x)*(v.x-x2)<=0&&(v.y-y)*(v.y-y2)<=0;
+    });
+    if(list.length){select(list);audio.play('ok');}
+    else toast('В рамке нет боевых машин',GOLD);
+  }else if(old.button){
+    const area=hit(p);
+    if(area&&area.id===old.button.id&&area.act){
+      audio.play('ok');area.act();
+    }
+  }else if(!old.moved&&!modal)fieldTap(p);
+  if(!modal&&['skill','cannon','field','repair'].includes(mode)&&view().length!==1)clearMode();
+  if(!modal)save();
+  draw();
+}
+function nextFrame(now){
+  const dt=Math.max(0,Math.min(.12,(now-lastTick)/1000));lastTick=now;
+  elapsed+=dt;
+  lan.poll();
+  if(!modal||(lan.playing&&modal!=='win'&&modal!=='lose')){
+    if(!game.s.engaged){
+      // Let the miners reach their deposits while the match clock waits for input.
+      for(const e of game.all)if(e.kind==='drone'&&e.mining===0)game.mine(e,Math.max(.001,dt));
+    }
+    if(game.s.engaged){
+      if(lan.playing&&me!==0){
+        lan.animate(dt);
+      }else{
+        carry+=dt*speed;
+        while(carry>=STEP){game.step();carry-=STEP;}
+        if(lan.playing&&!transition&&(elapsed-lan.lastSync>=.12||game.s.result))lan.broadcast();
+      }
+      for(const f of game.effects)if(!f.processed){
+        f.processed=true;
+
+        if(f.type==='nova')audio.play('boom');
+        if(f.type==='pulse'&&inScreen(f))audio.play('ready');
+        if(inScreen(f)&&(f.type==='boom'||f.type==='shot')){
+          audio.play(f.heavy?'heavy':f.type);
+        }
+      }
+      for(const m of game.events){
+        if(m.team!==me){
+          if(lan.playing&&me===0&&lan.slots[m.team]>0)lan.send(lan.slots[m.team],{op:'note',text:m.text,sound:m.sound});
+          continue;
+        }
+        if(m.sound==='alarm')game.alarm=2;
+        toast(m.text,m.sound==='alarm'||m.sound==='error'?GOLD:CYAN);audio.play(m.sound);
+      }
+      game.events.length=0;
+      const first=selected[0];
+      selected=selected.filter(id=>game.get(id)?.team===me);
+      if(first!==selected[0]||mode&&game.get(selected[0])?.fearUntil>game.s.time)clearMode();
+      if(!selected.length&&game.hq(me))select([game.hq(me)]);
+      if(spectating())clearMode();
+      if(game.s.result){
+        if(!transition){
+          modal='';transition=elapsed+.84;
+          centerOn(game.s.lastBase||basePos[game.s.removed[game.s.removed.length-1]]||basePos[me]);
+          save();resetTouches();
+        }
+        if(elapsed>=transition){openModal(game.s.result);audio.play(game.s.result);}
+      }
+      if(elapsed-lastSave>4)save();
+    }
+    if(drag&&!drag.button&&!drag.moved&&!mode&&!marquee&&performance.now()-drag.at>340){
+      const a=drag.start; marquee={x:a.x,y:a.y,x2:a.x+1,y2:a.y+1};
+    }
+  }
+  if(!modal||lastView!==modal+pressed+helpPage||lan.playing&&!game.s.result)draw();
+  lastView=modal+pressed+helpPage;
+  requestAnimationFrame(nextFrame);
+}
+async function init(){
+  const loading=document.getElementById('loading');
+  try{
+    resize();restore();
+    await Promise.all([loadArt(),document.fonts.load('16px Exo'),document.fonts.load('16px Russo')]);
+    function layout(){
+      resize();resetTouches();
+      if(!game.s.engaged)cameraStart();
+      if(!modal&&!lan.active&&game.s.engaged&&matchMedia('(orientation:portrait)').matches)background();
+      draw();
+    }
+    window.addEventListener('resize',layout);
+    if(window.ResizeObserver){
+      const observer=new ResizeObserver(()=>{
+        const {width,height}=canvas.getBoundingClientRect();
+        if(Math.abs(width-sw*scale)>.5||Math.abs(height-sh*scale)>.5)layout();
+      });
+      observer.observe(canvas);
+    }
+    window.addEventListener('pagehide',background);
+    window.addEventListener('blur',background);
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)background();});
+    canvas.addEventListener('pointerdown',down);
+    canvas.addEventListener('pointermove',move);
+    canvas.addEventListener('pointerup',up);
+    canvas.addEventListener('pointercancel',resetTouches);
+    canvas.addEventListener('contextmenu',e=>e.preventDefault());
+    canvas.addEventListener('wheel',e=>{
+      e.preventDefault();if(!modal)zoomAt(Math.exp(-clamp(e.deltaY,-260,260)*.0015),loc(e));
+    },{passive:false});
+    window.addEventListener('keydown',e=>{
+      if(modal==='creative'&&creativePad){
+        if(/^[0-9.]$/.test(e.key)||e.key==='Backspace'){creativePadKey(e.key);e.preventDefault();return;}
+        if(e.key==='Enter'){creativePadApply();e.preventDefault();return;}
+      }
+      if(modal==='join'&&(/^[0-9.]$/.test(e.key)||e.key==='Backspace')){
+        lanKey(e.key);return;
+      }
+      if(e.key==='Escape'||e.key===' '){
+        if(modal==='pause')closeModal();else window.gameBack();e.preventDefault();
+      }
+    });
+    draw();ready=true;loading.style.display='none';
+    lastTick=performance.now();requestAnimationFrame(nextFrame);
+  }catch(err){
+    console.error(err);loading.textContent='Не удалось загрузить игру. Проверьте файлы и обновите браузер или систему.';
+  }
+}
+init();

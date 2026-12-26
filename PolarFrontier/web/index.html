@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#081626">
+<title>Полярный рубеж 1.6</title>
+<style>
+@font-face{font-family:Exo;src:url(fonts/Exo2-SemiBold.ttf)}
+@font-face{font-family:Russo;src:url(fonts/RussoOne.ttf)}
+html,body{position:fixed;inset:0;width:100%;height:100%;margin:0;padding:0;background:#091423;touch-action:none;overflow:hidden;color:#d1f6ff;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+body{overscroll-behavior:none;-webkit-touch-callout:none}
+#stage{position:fixed;top:0;left:0;right:0;bottom:0;width:100%;height:100%;display:block;touch-action:none}
+#loading,#rotate{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center;background:#091423;font:18px Exo,sans-serif}
+#rotate{display:none}
+#rotate,#loading{padding:24px;text-align:center;line-height:1.5}
+b{font:clamp(17px,6vw,28px) Russo,sans-serif;color:#75eeff;letter-spacing:2px;margin-bottom:12px}
+@media(orientation:portrait){#rotate{display:flex}}
+</style>
+</head>
+<body>
+<canvas id="stage" aria-label="Полярный рубеж. Стратегия в реальном времени"></canvas>
+<div id="loading"><b>ПОЛЯРНЫЙ РУБЕЖ</b>Загрузка сектора…</div>
+<div id="rotate"><b>ПОЛЯРНЫЙ РУБЕЖ</b>Поверните устройство горизонтально</div>
+<script>
+setTimeout(function(){
+  var el=document.getElementById('loading');
+  if (el && el.style.display!=='none') el.textContent='Загрузка затянулась. Откройте игру повторно.';
+},20000);
+</script>
+<script src="engine.js"></script>
+<script src="sound.js"></script>
+<script src="shaders.js"></script>
+<script src="render.js"></script>
+<script src="interface.js"></script>
+<script src="network.js"></script>
+<script src="main.js"></script>
+</body>
+</html>

@@ -1,0 +1,292 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+		A00000000000000000000001 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.objcpp;
+			path = PolarGame.mm;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000002 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.javascript;
+			path = Bridge.js;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000003 = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder.assetcatalog;
+			path = Assets.xcassets;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000004 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.xml;
+			path = PrivacyInfo.xcprivacy;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000005 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = Info.plist;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000006 = {
+			isa = PBXGroup;
+			children = (A00000000000000000000001, A00000000000000000000002, A00000000000000000000003, A00000000000000000000004, A00000000000000000000005, );
+			sourceTree = "<group>";
+			path = App;
+		};
+		A00000000000000000000007 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.cpp.cpp;
+			path = PolarLAN.cpp;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000008 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.c.h;
+			path = PolarLAN.h;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000009 = {
+			isa = PBXGroup;
+			children = (A00000000000000000000007, A00000000000000000000008, );
+			sourceTree = "<group>";
+			path = Transport;
+		};
+		A0000000000000000000000A = {
+			isa = PBXFileReference;
+			lastKnownFileType = folder;
+			path = "../web";
+			sourceTree = "<group>";
+			name = web;
+		};
+		A0000000000000000000000B = {
+			isa = PBXFileReference;
+			lastKnownFileType = wrapper.framework;
+			path = "System/Library/Frameworks/UIKit.framework";
+			sourceTree = SDKROOT;
+			name = UIKit.framework;
+		};
+		A0000000000000000000000C = {
+			isa = PBXFileReference;
+			lastKnownFileType = wrapper.framework;
+			path = "System/Library/Frameworks/Foundation.framework";
+			sourceTree = SDKROOT;
+			name = Foundation.framework;
+		};
+		A0000000000000000000000D = {
+			isa = PBXFileReference;
+			lastKnownFileType = wrapper.framework;
+			path = "System/Library/Frameworks/WebKit.framework";
+			sourceTree = SDKROOT;
+			name = WebKit.framework;
+		};
+		A0000000000000000000000E = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = PolarFrontier.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		A0000000000000000000000F = {
+			isa = PBXGroup;
+			children = (A0000000000000000000000E, );
+			sourceTree = "<group>";
+			name = Products;
+		};
+		A00000000000000000000010 = {
+			isa = PBXGroup;
+			children = (A0000000000000000000000B, A0000000000000000000000C, A0000000000000000000000D, );
+			sourceTree = "<group>";
+			name = Frameworks;
+		};
+		A00000000000000000000011 = {
+			isa = PBXGroup;
+			children = (A00000000000000000000006, A00000000000000000000009, A0000000000000000000000A, A00000000000000000000010, A0000000000000000000000F, );
+			sourceTree = "<group>";
+		};
+		A00000000000000000000012 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CLANG_CXX_LIBRARY = "libc++";
+				GCC_ENABLE_CPP_EXCEPTIONS = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				GCC_PREPROCESSOR_DEFINITIONS = ("DEBUG=1", "$(inherited)", );
+			};
+			name = Debug;
+		};
+		A00000000000000000000013 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "c++17";
+				CLANG_CXX_LIBRARY = "libc++";
+				GCC_ENABLE_CPP_EXCEPTIONS = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				SDKROOT = iphoneos;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				VALIDATE_PRODUCT = YES;
+				ENABLE_NS_ASSERTIONS = NO;
+			};
+			name = Release;
+		};
+		A00000000000000000000014 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (A00000000000000000000012, A00000000000000000000013, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A00000000000000000000015 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 7;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "App/Info.plist";
+				MARKETING_VERSION = 1.6;
+				PRODUCT_BUNDLE_IDENTIFIER = ru.polarfrontier.rts;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", );
+			};
+			name = Debug;
+		};
+		A00000000000000000000016 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 7;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = "App/Info.plist";
+				MARKETING_VERSION = 1.6;
+				PRODUCT_BUNDLE_IDENTIFIER = ru.polarfrontier.rts;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", );
+			};
+			name = Release;
+		};
+		A00000000000000000000017 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (A00000000000000000000015, A00000000000000000000016, );
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A00000000000000000000018 = {
+			isa = PBXBuildFile;
+			fileRef = A00000000000000000000001;
+		};
+		A00000000000000000000019 = {
+			isa = PBXBuildFile;
+			fileRef = A00000000000000000000007;
+		};
+		A0000000000000000000001A = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (A00000000000000000000018, A00000000000000000000019, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A0000000000000000000001B = {
+			isa = PBXBuildFile;
+			fileRef = A0000000000000000000000B;
+		};
+		A0000000000000000000001C = {
+			isa = PBXBuildFile;
+			fileRef = A0000000000000000000000C;
+		};
+		A0000000000000000000001D = {
+			isa = PBXBuildFile;
+			fileRef = A0000000000000000000000D;
+		};
+		A0000000000000000000001E = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (A0000000000000000000001B, A0000000000000000000001C, A0000000000000000000001D, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A0000000000000000000001F = {
+			isa = PBXBuildFile;
+			fileRef = A0000000000000000000000A;
+		};
+		A00000000000000000000020 = {
+			isa = PBXBuildFile;
+			fileRef = A00000000000000000000002;
+		};
+		A00000000000000000000021 = {
+			isa = PBXBuildFile;
+			fileRef = A00000000000000000000003;
+		};
+		A00000000000000000000022 = {
+			isa = PBXBuildFile;
+			fileRef = A00000000000000000000004;
+		};
+		A00000000000000000000023 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (A0000000000000000000001F, A00000000000000000000020, A00000000000000000000021, A00000000000000000000022, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A00000000000000000000024 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A00000000000000000000017;
+			buildPhases = (A0000000000000000000001A, A0000000000000000000001E, A00000000000000000000023, );
+			buildRules = ();
+			dependencies = ();
+			name = PolarFrontier;
+			productName = PolarFrontier;
+			productReference = A0000000000000000000000E;
+			productType = "com.apple.product-type.application";
+		};
+		A00000000000000000000025 = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					A00000000000000000000024 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+				};
+			};
+			buildConfigurationList = A00000000000000000000014;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = ru;
+			hasScannedForEncodings = 0;
+			knownRegions = (ru, Base, );
+			mainGroup = A00000000000000000000011;
+			productRefGroup = A0000000000000000000000F;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (A00000000000000000000024, );
+		};
+	};
+	rootObject = A00000000000000000000025;
+}
