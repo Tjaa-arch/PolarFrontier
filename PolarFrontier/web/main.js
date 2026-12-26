@@ -149,8 +149,10 @@ function background(){
   if(!ready)return;
   resetTouches();
   if(!modal&&!lan.playing)openModal(game.s.result||'pause'); else save();
+  audio.pauseBg();
   if(audio.ctx&&audio.ctx.state==='running')audio.ctx.suspend().catch(()=>{});
 }
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ready)audio.resumeBg();});
 function inScreen(b){
   const p=screenPos(b);return p.x>=safe.l&&p.y>52&&p.x<sw-safe.r&&p.y<sh-100;
 }
@@ -362,7 +364,8 @@ function down(ev){
   }
   if(button){
     pressed=button.id;
-    if(pressed==='map')mapPan(p);
+    if(button.drag){button.drag(p,button);draw();}
+    else if(pressed==='map')mapPan(p);
   }else{
     if(tacticsOpen)tacticsOpen=false;
     if(mode==='place'||mode==='creativePlace')cursor=worldPos(p);
@@ -382,6 +385,9 @@ function move(ev){
     pinch=cur;return;
   }
   if(!drag)return;
+  if(drag.button&&drag.button.drag){
+    drag.moved=true;drag.button.drag(p,drag.button);drag.prev=p;draw();return;
+  }
   const a=drag.start;
   if(!drag.moved&&Math.hypot(p.x-a.x,p.y-a.y)<8)return;
   // На ПК: зажатая ЛКМ выделяет юнитов рамкой; зажатая ПКМ / СКМ перемещает камеру.
@@ -417,9 +423,15 @@ function up(ev){
   }else if(old.mouseBtn===1||(old.mouseBtn===2&&old.moved)){
     // Camera pan only.
   }else if(old.button){
-    const area=hit(p);
-    if(area&&area.id===old.button.id&&area.act){
-      audio.play('ok');area.act();
+    if(old.button.drag){
+      old.button.drag(p,old.button);
+      if(old.button.id==='volSfx')audio.play('ok');
+      save();
+    }else{
+      const area=hit(p);
+      if(area&&area.id===old.button.id&&area.act){
+        audio.play('ok');area.act();
+      }
     }
   }else if(!old.moved&&!modal)fieldTap(p);
   if(!modal&&['skill','cannon','field','repair','dismantle'].includes(mode)&&view().length!==1)clearMode();

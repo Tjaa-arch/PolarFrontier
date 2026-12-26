@@ -364,7 +364,7 @@ function lanKey(key){
 }
 function networkMenu(){
   const isLobby=modal==='lobby';
-  const w=isLobby?724:588,h=isLobby?496:424;
+  const w=isLobby?724:588,h=isLobby?496:modal==='netMenu'?500:424;
   const x=sw/2,t=sh/2-h/2,l=x-w/2;
   if(!panelTx){
     hits=[];zone('shade',0,0,sw,sh,null);
@@ -545,9 +545,11 @@ function networkMenu(){
     text(game.race(me).name+'   /   '+game.race(me).ability,154,16,DIM);
     button('netPause',game.s.paused?'Снять паузу':'Поставить на паузу',-91,215,168,55,()=>lan.togglePause(),game.s.paused?LIME:GOLD);
     button('resume','Закрыть меню',91,215,168,55,closeModal,CYAN);
-    button('sound',audio.on?'Звук вкл.':'Звук выкл.',-91,285,168,55,()=>{audio.on=!audio.on;audio.start();});
+    button('sound',audio.on?'Звук вкл.':'Звук выкл.',-91,285,168,55,()=>{audio.toggle();audio.play('ok');});
     button('shaders',shaders.label(),91,285,168,55,()=>{shaders.toggle();lastView='';},shaders.level>=2?CYAN:'');
-    button('leave','Выйти из боя',0,355,350,55,()=>lan.screen('leave'));
+    drawVolSlider('volMusic',x-175,t+324,350,32,'Музыка',audio.musicVol,CYAN,v=>audio.setMusicVol(v));
+    drawVolSlider('volSfx',x-175,t+362,350,32,'Эффекты',audio.sfxVol,GOLD,v=>audio.setSfxVol(v));
+    button('leave','Выйти из боя',0,428,350,55,()=>lan.screen('leave'));
   }else{
     text(me===0?'Вы ведущий. Игра завершится для всех.':'Ваша команда покинет поле боя.',137,20,GOLD);
     text('Вернуться в этот сетевой бой не получится.',176,17,DIM);

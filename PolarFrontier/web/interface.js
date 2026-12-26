@@ -17,12 +17,36 @@ function withPanelScale(w,h,fn){
   try{fn();}
   finally{c.restore();panelTx=prev;}
 }
-function zone(id,x,y,w,h,act){
+function zone(id,x,y,w,h,act,drag){
   if(panelTx){
     const {k,cx,cy,ox,oy}=panelTx;
     x=cx+(x-ox)*k;y=cy+(y-oy)*k;w*=k;h*=k;
   }
-  hits.push({id,x,y,w,h,act});
+  hits.push({id,x,y,w,h,act,drag});
+}
+function drawVolSlider(id,x,y,w,h,title,val,col,onChange){
+  const v=Math.max(0,Math.min(1,val));
+  const eff=audio.on?v:0;
+  plate(x,y,w,h,'#0b1a2c','#3a5670',7,1.2);
+  const labelW=92, pctW=52, trackX=x+labelW, trackW=Math.max(40,w-labelW-pctW), cy=y+h/2;
+  label(title,x+12,cy+1,14.5,audio.on?WHITE:DIM,'left','Exo',labelW-14);
+  plate(trackX,cy-4,trackW,8,'#040c16','#263e54',3,1);
+  if(eff>0.005){
+    const fw=Math.max(6,trackW*eff);
+    plate(trackX,cy-4,fw,8,col,col,3,1);
+  }
+  const hx=trackX+trackW*eff;
+  c.save();
+  c.beginPath();c.arc(hx,cy,7.5,0,Math.PI*2);
+  c.fillStyle=audio.on?WHITE:'#7890a8';c.fill();
+  c.lineWidth=2;c.strokeStyle=audio.on?col:'#3a5066';c.stroke();
+  c.restore();
+  label(Math.round(eff*100)+'%',x+w-10,cy+1,14,audio.on?col:DIM,'right','Russo',pctW-8);
+  zone(id,x,y,w,h,null,(p,zBox)=>{
+    const tx=zBox.x+(labelW/w)*zBox.w;
+    const tw=(trackW/w)*zBox.w;
+    onChange(Math.max(0,Math.min(1,(p.x-tx)/tw)));
+  });
 }
 function hit(p){
   for(let i=hits.length-1;i>=0;i--){
@@ -714,10 +738,10 @@ function modalView(){
   if(modal==='creative'){withPanelScale(742,472,creativeMenu);return;}
   if(['lan','join','lobby','connecting','netMenu','leave'].includes(modal)){
     hits=[];zone('shade',0,0,sw,sh,null);fill(0,0,sw,sh,'#020c1ccc');
-    withPanelScale(modal==='lobby'?732:596,modal==='lobby'?504:432,networkMenu);return;
+    withPanelScale(modal==='lobby'?732:596,modal==='lobby'?504:modal==='netMenu'?508:432,networkMenu);return;
   }
   const help=modal==='help';
-  const w=help?624:500,h=help?432:modal==='pause'?434:390;
+  const w=help?624:500,h=help?432:modal==='pause'?508:390;
   hits=[];zone('shade',0,0,sw,sh,null);
   fill(0,0,sw,sh,'#020c1ccc');
   withPanelScale(w+8,h+8,()=>{
@@ -841,11 +865,13 @@ function modalView(){
     action('resume','Продолжить',t+160,closeModal,true);
     action('help','Как играть',t+215,()=>openModal('help'),false,x-167,157);
     action('shaders',shaders.label(),t+215,()=>{shaders.toggle();lastView='';},shaders.level>=2,x+1,166);
-    action('sound',audio.on?'Звук вкл.':'Звук выкл.',t+270,()=>{audio.on=!audio.on; audio.start();audio.play('ok');save();},false,x-167,bridge?157:334);
+    action('sound',audio.on?'Звук вкл.':'Звук выкл.',t+270,()=>{audio.toggle();audio.play('ok');save();},false,x-167,bridge?157:334);
     if(bridge)action('lan','Игра по сети',t+270,()=>lan.enter(),true,x+1,166);
-    btn('creativePause',x-167,t+325-23,334,46,()=>openCreative(),GOLD);
-    label(isCr?'Творческий пульт':'Включить творческий режим',x,t+326,18,GOLD,'center','Exo',316);
-    action('new','Новая игра',t+381,()=>openModal('level'));
+    drawVolSlider('volMusic',x-167,t+302,334,32,'Музыка',audio.musicVol,CYAN,v=>audio.setMusicVol(v));
+    drawVolSlider('volSfx',x-167,t+340,334,32,'Эффекты',audio.sfxVol,GOLD,v=>audio.setSfxVol(v));
+    btn('creativePause',x-167,t+399-23,334,46,()=>openCreative(),GOLD);
+    label(isCr?'Творческий пульт':'Включить творческий режим',x,t+400,18,GOLD,'center','Exo',316);
+    action('new','Новая игра',t+455,()=>openModal('level'));
   }else{
     label(lan.playing?'Победили · '+TEAM[game.s.winner]:modal==='win'?'Штаб противника уничтожен':'Ваш штаб уничтожен',x,t+128,20,WHITE,'center');
     label('Время боя   '+timer(game.s.time),x,t+179,18,DIM,'center');

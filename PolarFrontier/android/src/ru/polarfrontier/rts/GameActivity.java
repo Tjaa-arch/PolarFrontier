@@ -61,6 +61,10 @@ public final class GameActivity extends Activity {
             case "webp": return "image/webp";
             case "svg": return "image/svg+xml";
             case "wasm": return "application/wasm";
+            case "mp3": return "audio/mpeg";
+            case "ogg": return "audio/ogg";
+            case "wav": return "audio/wav";
+            case "m4a": return "audio/mp4";
             default:
                 String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
                 return mime == null ? "application/octet-stream" : mime;

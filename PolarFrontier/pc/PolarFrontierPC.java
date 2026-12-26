@@ -315,6 +315,10 @@ public final class PolarFrontierPC {
         if (path.endsWith(".svg")) return "image/svg+xml";
         if (path.endsWith(".ttf")) return "font/ttf";
         if (path.endsWith(".json")) return "application/json; charset=utf-8";
+        if (path.endsWith(".mp3")) return "audio/mpeg";
+        if (path.endsWith(".ogg")) return "audio/ogg";
+        if (path.endsWith(".wav")) return "audio/wav";
+        if (path.endsWith(".m4a")) return "audio/mp4";
         return "application/octet-stream";
     }
 
