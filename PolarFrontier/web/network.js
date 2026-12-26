@@ -19,9 +19,10 @@ function cycleObjective(){
   if(bases.length>1)toast('Цель штурма · '+TEAM[b.team]+' · '+(bases.indexOf(b)+1)+'/'+bases.length,PAINT[b.team]);
 }
 function assault(){
-  const target=objective();
-  if(!target){warn('База врага ещё не найдена — разведайте карту');return;}
-  send(view(),'advance',target);
+  const bases=knownEnemyBases();
+  if(!bases.length){warn('База врага ещё не найдена — разведайте карту');return;}
+  if(bases.length===1){send(view(),'advance',bases[0]);return;}
+  assaultPage=0;banner=null;setMode('assaultList');
 }
 
 // No client-supplied team, price, damage, production time or resource totals are accepted.

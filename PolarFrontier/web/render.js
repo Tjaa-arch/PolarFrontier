@@ -1161,6 +1161,17 @@ function paintWorld(){
     }
   }
   for(const b of bodies)drawEntity(b);
+  if(mode==='retreat'&&group.length){
+    for(const b of bodies){
+      if(b.kind!=='hq'||b.illusion||b.build||!game.allied(b.team,me))continue;
+      const a=stats(b.kind,b.race),r=a.r+8,ty=b.y-13;
+      const col=b.team===me?CYAN:LIME;
+      brackets(b.x,ty,r,r*.84,'#031324',8,3.6);
+      brackets(b.x,ty,r,r*.84,col,8,2.1);
+      oval(b.x,b.y,r,r*YS,col+'1a',col,1.5);
+      label(b.team===me?'МОЯ БАЗА':'СОЮЗНИК · '+TEAM[b.team],b.x,b.y+r*YS+12,11,col,'center','Russo');
+    }
+  }
   if(mode==='guard'&&group.length){
     for(const b of bodies){
       if(!game.allied(b.team,me)||b.illusion||b.parent)continue;

@@ -271,6 +271,14 @@ function fieldTap(p){
     audio.play('move');
     clearMode();return;
   }
+  if(mode==='retreat'){
+    const target=aimEntityAt(atRaw,q=>q.kind==='hq'&&!q.illusion&&!q.build&&game.allied(q.team,me));
+    if(!target){warn('Коснитесь своего или союзного штаба');return;}
+    const dest=game.nav.free(point(target.x,target.y+57),target)||target;
+    send(group,'move',dest);
+    toast(target.team===me?'К своей базе':'К базе союзника · '+TEAM[target.team],target.team===me?CYAN:LIME);
+    return;
+  }
   if(mode==='guard'){
     const target=aimEntityAt(atRaw,q=>game.allied(q.team,me)&&!q.illusion&&!q.parent&&(group.length>1||q.id!==e.id));
     if(!target){warn('Выберите своего/союзного юнита или здание для охраны');return;}
@@ -496,7 +504,7 @@ function up(ev){
     }
   }else if(!old.moved&&!modal)fieldTap(p);
   if(!modal&&['skill','cannon','field','repair','repairList','dismantle'].includes(mode)&&view().length!==1)clearMode();
-  if(!modal&&mode==='guard'&&!view().length)clearMode();
+  if(!modal&&['guard','retreat','assaultList'].includes(mode)&&!view().length)clearMode();
   if(!modal)save();
   draw();
 }

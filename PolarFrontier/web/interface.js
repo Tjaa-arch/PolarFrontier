@@ -1,6 +1,6 @@
 'use strict';
 let setup={};
-let hits=[],pressed='',plan='',mapBox, helpPage=0, repairPage=0, panelTx=null, quickSpec=null, lastSpecTap=null;
+let hits=[],pressed='',plan='',mapBox, helpPage=0, repairPage=0, assaultPage=0, panelTx=null, quickSpec=null, lastSpecTap=null;
 let creativeTab=0, creativeUnitIdx=0, creativePad=null, tacticsOpen=false;
 const CREATIVE_UNITS=['all','scout','tank','wing','spy','healer','cruiser','escort','drone','tower','nova','hq'];
 const safeW=()=>sw-safe.l-safe.r;
@@ -520,7 +520,7 @@ function actions(group){
       {sym:'close',name:'Готово',fn:()=>clearMode(),color:RED}
     ];
   }
-  if(['place','rally','advance','patrol','strike','skill','cannon','field','repair','dismantle'].includes(mode)){
+  if(['place','rally','advance','patrol','strike','skill','cannon','field','repair','dismantle','guard','retreat'].includes(mode)){
     const cancel={sym:'close',name:'Отмена',fn:()=>clearMode(),color:RED};
     if(e&&group.length===1&&mode==='skill'&&e.kind==='spy'&&e.race===1){
       const alt=plan==='hypno'?'illusion':'hypno',info=skills[alt];
@@ -549,6 +549,8 @@ function actions(group){
   const build=sheet('build','Строить');
   const hold={sym:'hold',name:'Стоять',fn:()=>{issue('hold',group);toast('Удерживать позицию');}};
   const retreat={sym:'return',name:'К базе',fn:()=>{
+    const allies=game.buildings.filter(b=>b.team!==me&&game.allied(b.team,me)&&b.kind==='hq'&&!b.illusion&&!b.build&&b.hp>0);
+    if(allies.length){banner=null;setMode('retreat');return;}
     const h=game.hq(me,e);if(h)send(group,'move',game.nav.free(point(h.x,h.y+57),h));
   }};
   const advance={sym:'advance',name:'Вперёд',fn:()=>setMode('advance')};
@@ -687,12 +689,12 @@ function bottomBar(){
   infoPanel(group,200+sl,y+5,iw-7);
   const options=actions(group), total=rt-qw-34-split;
   const gap=7, step=(total+gap)/options.length;
-  if(['build','hangar','tech','lab','repairList'].includes(mode))return;
+  if(['build','hangar','tech','lab','repairList','assaultList'].includes(mode))return;
   if(mode||!options.length){
     const cr=game.s.creative||{},pt=cr.placeTeam||0,pr=validRace(cr.placeRace)?cr.placeRace:game.s.races[pt];
     const hint=mode==='creativePlace'?'Мгновенно · '+game.name(plan,pt,pr):
       mode==='cannon'?'Энергопушка':mode==='field'?'Поле лечения':mode==='repair'?'Ремонт':
-      mode==='guard'?'Охрана':
+      mode==='guard'?'Охрана':mode==='retreat'?'К базе':
       mode==='dismantle'?'Разборка (15 с)':mode==='patrol'?'Патрулирование':
       mode==='skill'?skills[plan].name:mode==='strike'?(e?.kind==='hq'?'Ответный удар':'Удар «Новы» (150/50)'):
       mode==='place'?game.name(plan,me,e?.race??game.s.races[me]):mode==='rally'?'Точка сбора':mode==='advance'?'Наступление':
@@ -702,6 +704,7 @@ function bottomBar(){
       mode==='dismantle'?'Коснитесь вражеского здания (15 с урона и ресурсов)':
       mode==='patrol'?'Коснитесь точки — отряд будет патрулировать туда и обратно':
       mode==='guard'?'Коснитесь своего/союзного юнита или здания для охраны':
+      mode==='retreat'?'Коснитесь своего или союзного штаба (можно через мини-карту)':
       mode==='field'?'Коснитесь союзника или точки на карте':
       mode==='repair'?'Коснитесь повреждённого своего/союзного юнита или здания':
       mode==='skill'?skills[plan].desc+' · вне круга подойдёт сам':
@@ -1113,20 +1116,21 @@ function draw(){
   c.imageSmoothingEnabled=true;
   hits=[];
   paintWorld();topBar();bottomBar();
-  if(!['build','hangar','tech','lab','repairList'].includes(mode)&&!modal)specialistBar();
+  if(!['build','hangar','tech','lab','repairList','assaultList'].includes(mode)&&!modal)specialistBar();
   tacticsPopup();
   if(mode==='build'&&!modal)withPanelScale(676,390,buildMenu);
   if(mode==='hangar'&&!modal)withPanelScale(718,406,hangarMenu);
   if(mode==='tech'&&!modal)withPanelScale(718,482,techMenu);
   if(mode==='lab'&&!modal)withPanelScale(718,482,labMenu);
   if(mode==='repairList'&&!modal)withPanelScale(708,454,repairMenu);
+  if(mode==='assaultList'&&!modal)withPanelScale(708,454,assaultMenu);
   if(lan.playing&&game.s.paused&&!modal){
     const cx=safeCX(),pw=330;
     plate(cx-pw/2,58,pw,40,'#09182af2',GOLD,8,1.8);
     label('⏸ ПАУЗА'+(game.s.pausedBy>=0?' · '+TEAM[game.s.pausedBy]:''),cx-58,78,16,GOLD,'center','Russo',190);
     btn('lanResumePill',cx+46,63,110,30,()=>lan.togglePause(),LIME,true);
     label('Продолжить',cx+101,78,14,LIME,'center','Russo',100);
-  }else if(!['build','hangar','tech','lab','repairList'].includes(mode)&&banner&&banner.end>elapsed){
+  }else if(!['build','hangar','tech','lab','repairList','assaultList'].includes(mode)&&banner&&banner.end>elapsed){
     const sl=safe.l,rt=sw-safe.r;
     const w=Math.min(Math.max(180,safeW()-365),Math.max(180,banner.text.length*8.4+38));
     const cx=Math.min(rt-w/2-8,Math.max(safeCX(),250+sl+w/2));
@@ -1216,6 +1220,61 @@ function repairMenu(){
   btn('repOnMap',e.repair?x+46:x-142,footY,158,40,()=>{setMode('repair');},CYAN,true);
   label('Указать на карте',e.repair?x+125:x-63,footY+20,14.5,CYAN,'center','Russo',146);
   btn('repClose',l+w-132,footY,110,40,clearMode,'',true);
+  label('Закрыть',l+w-77,footY+20,15,WHITE,'center','Exo',96);
+}
+function assaultMenu(){
+  const group=view();
+  if(!group.length){clearMode();return;}
+  const ref=group[0]||cam;
+  const list=knownEnemyBases().slice().sort((a,b)=>dist(ref,a)-dist(ref,b));
+  const w=700,h=446,{x,y,l}=dialogPanel(w,h,'ВЫБОР БАЗЫ ДЛЯ ШТУРМА');
+  const perPage=8, pages=Math.max(1,Math.ceil(list.length/perPage));
+  assaultPage=clamp(assaultPage,0,pages-1);
+  const slice=list.slice(assaultPage*perPage,(assaultPage+1)*perPage);
+  label(list.length?'Выберите вражеский штаб, на который отправить отряд':'Разведанных вражеских штабов больше нет',
+    x,y+60,14.5,list.length?DIM:GOLD,'center','Exo',w-44);
+  if(!list.length){
+    glyph('target',x,y+190,'#46647f',2.1);
+    label('Нет доступных целей',x,y+250,18,WHITE,'center','Russo');
+  }else{
+    const teamCounts={};
+    for(const b of list)teamCounts[b.team]=(teamCounts[b.team]||0)+1;
+    const teamSeen={};
+    const cw=322,ch=72,gapX=14,gapY=10,startX=l+21,startY=y+78;
+    slice.forEach((b,i)=>{
+      const idxInTeam=(teamSeen[b.team]=(teamSeen[b.team]||0)+1);
+      const col=i%2,row=Math.floor(i/2);
+      const bx=startX+col*(cw+gapX),by=startY+row*(ch+gapY);
+      const maxHP=game.maxHP(b),curHP=Math.ceil(b.hp),pct=clamp(b.hp/maxHP,0,1);
+      const tCol=PAINT[b.team]||RED;
+      const title=TEAM[b.team]+(teamCounts[b.team]>1?' · База '+idxInTeam:'');
+      btn('assaultItem-'+b.id,bx,by,cw,ch,()=>{
+        lan.target=b.id;
+        send(group,'advance',b);
+        toast('Штурм · '+title,tCol);
+      },tCol,true);
+      iconSprite('hq',bx+34,by+36,46,b.race);
+      label(title,bx+66,by+20,15.5,tCol,'left','Russo',154);
+      btn('assaultLook-'+b.id,bx+cw-86,by+7,78,22,()=>{
+        centerOn(b);clearMode();
+        toast('Обзор · '+title,tCol);
+      },'',true);
+      label('Показать',bx+cw-47,by+18,11,CYAN,'center','Exo',70);
+      fill(bx+66,by+37,cw-80,7,'#050e17');
+      fill(bx+66,by+37,(cw-80)*pct,7,pct>.5?LIME:pct>.25?GOLD:RED);
+      label(curHP+' / '+maxHP+' ОЗ',bx+66,by+56,12.5,pct>.5?LIME:pct>.25?GOLD:RED,'left','Exo',126);
+      label(RACES[b.race].name+' · '+Math.round(dist(ref,b))+' м',bx+cw-12,by+56,12,DIM,'right','Exo',126);
+    });
+  }
+  const footY=y+h-56;
+  if(pages>1){
+    btn('assaultPrev',l+22,footY,42,40,()=>{assaultPage=(assaultPage-1+pages)%pages;},'',true);
+    label('‹',l+43,footY+20,22,CYAN,'center','Russo');
+    label((assaultPage+1)+' / '+pages,l+88,footY+20,14,DIM,'center','Russo');
+    btn('assaultNext',l+114,footY,42,40,()=>{assaultPage=(assaultPage+1)%pages;},'',true);
+    label('›',l+135,footY+20,22,CYAN,'center','Russo');
+  }
+  btn('assaultClose',l+w-132,footY,110,40,clearMode,'',true);
   label('Закрыть',l+w-77,footY+20,15,WHITE,'center','Exo',96);
 }
 const mapTitle=a=>MAPS[a].name+' ×'+(a===8?12:a);
