@@ -31,19 +31,25 @@ $jdkBin = Find-JdkBin
 $javac = Join-Path $jdkBin 'javac.exe'
 $jar = Join-Path $jdkBin 'jar.exe'
 
-if (Test-Path $classesDir) { Remove-Item $classesDir -Recurse -Force }
-New-Item -ItemType Directory -Path $classesDir | Out-Null
+$srcFile = Join-Path $pcDir 'PolarFrontierPC.java'
+$needJar = -not (Test-Path $jarOut) -or ((Get-Item $srcFile).LastWriteTimeUtc -gt (Get-Item $jarOut).LastWriteTimeUtc)
+if ($needJar) {
+  if (Test-Path $classesDir) { Remove-Item $classesDir -Recurse -Force }
+  New-Item -ItemType Directory -Path $classesDir | Out-Null
 
-Write-Host "JDK    : $jdkBin"
-Write-Host "Source : $(Join-Path $pcDir 'PolarFrontierPC.java')"
+  Write-Host "JDK    : $jdkBin"
+  Write-Host "Source : $srcFile"
 
-& $javac -encoding UTF-8 --release 11 -d $classesDir (Join-Path $pcDir 'PolarFrontierPC.java')
-if ($LASTEXITCODE -ne 0) { throw "javac failed with exit code $LASTEXITCODE" }
+  & $javac -encoding UTF-8 --release 11 -d $classesDir $srcFile
+  if ($LASTEXITCODE -ne 0) { throw "javac failed with exit code $LASTEXITCODE" }
 
-& $jar --create --file $jarOut --main-class PolarFrontierPC -C $classesDir .
-if ($LASTEXITCODE -ne 0) { throw "jar failed with exit code $LASTEXITCODE" }
+  & $jar --create --file $jarOut --main-class PolarFrontierPC -C $classesDir .
+  if ($LASTEXITCODE -ne 0) { throw "jar failed with exit code $LASTEXITCODE" }
 
-Remove-Item $classesDir -Recurse -Force
+  Remove-Item $classesDir -Recurse -Force
+} else {
+  Write-Host "PC JAR is already up to date (PolarFrontierPC.java unchanged)."
+}
 
 $rootLauncher = Join-Path $rootDir 'PolarFrontier-PC.cmd'
 $launcherContent = @"

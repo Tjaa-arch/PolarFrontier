@@ -1630,16 +1630,29 @@ class Match {
     if(k==='escort'){e.parent=b.id;return;}
     if(!e.team||this.s.players)this.notify(this.name(k,e.team,b.race)+' готов','ready',e.team);
     if(k==='drone'){
+      const minersOn=id=>this.side(e.team).filter(d=>d.kind==='drone'&&d.hp>0&&d.mine===id).length;
       if(b.rally){
-        if(ore[b.rally.node])this.gather(e,b.rally.node);
-        else this.set(e,'move',b.rally);
+        const rNode=ore[b.rally.node];
+        if(rNode){
+          if(rNode.type===0){
+            // Точка сбора на кристалле: распределяем новых дронов равномерно по всем ближайшим неистощённым кристаллам.
+            const pool=ore.filter(o=>o.type===0&&this.oreRemaining(o.i)>0&&(dist(o,rNode)<=235||dist(o,b)<=265));
+            const chosen=(pool.length?pool:[rNode]).sort((a,c)=>minersOn(a.i)-minersOn(c.i)||dist(a,rNode)-dist(c,rNode))[0];
+            this.gather(e,chosen.i);
+          }else{
+            this.gather(e,rNode.i);
+          }
+        }else this.set(e,'move',b.rally);
         return;
       }
-      const idle=this.side(e.team).filter(b=>b.kind==='drone'&&ore[b.mine]&&ore[b.mine].type===1).length;
-      const near=ore.filter(o=>dist(b,o)<=245);
-      const items=near.filter(o=>o.type===(idle?0:1));
-      const nearest=(items.length?items:near.length?near:ore.slice()).sort((a,c)=>dist(b,a)-dist(b,c))[0];
-      this.gather(e,nearest.i);
+      const hasAmber=this.side(e.team).filter(d=>d.kind==='drone'&&ore[d.mine]?.type===1).length;
+      const near=ore.filter(o=>this.oreRemaining(o.i)>0&&dist(b,o)<=255);
+      const items=near.filter(o=>o.type===(hasAmber?0:1));
+      const pool=items.length?items:near.length?near:ore.filter(o=>this.oreRemaining(o.i)>0);
+      if(pool.length){
+        const chosen=pool.sort((a,c)=>minersOn(a.i)-minersOn(c.i)||dist(b,a)-dist(b,c))[0];
+        this.gather(e,chosen.i);
+      }
     }else{
       const dest=b.rally||this.nav.free({x:b.x+sign*(60+e.id%3*24),y:b.y+dy*(47+e.id%4*17)});
       this.set(e,'advance',dest);

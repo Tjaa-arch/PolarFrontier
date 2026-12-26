@@ -675,10 +675,11 @@ function bottomBar(){
     label(i?'Армия '+army.length:'Штаб'+(game.bases(me).length>1?' × '+game.bases(me).length:''),sx+40,by+20,15.5,WHITE,'left','Exo',qw-50);
   }
   if(group.length){
-    const dw=qw-7,dy=y-41;
-    btn('deselect',sx,dy,dw,34,()=>{select([]);audio.play('ok');},RED,true);
-    glyph('close',sx+20,dy+17,RED,.74);
-    label('Снять',sx+36,dy+17,14.5,WHITE,'left','Exo',dw-44);
+    const dw=qw-7,dy=y-49;
+    btn('deselect',sx,dy,dw,42,()=>{select([]);audio.play('ok');},RED,true);
+    zone('deselect',sx-6,dy-4,dw+12,48,()=>{select([]);audio.play('ok');});
+    glyph('close',sx+22,dy+21,RED,.88);
+    label('Снять',sx+40,dy+21,16,WHITE,'left','Russo',dw-46);
   }
   if(group.length===1&&!mode&&!e.illusion&&['wing','scout','tank','cruiser'].includes(e.kind)){
     const a=stats(e.kind,e.race),left=194+sl,width=Math.min(split-left-4,282),bar=y-30;
