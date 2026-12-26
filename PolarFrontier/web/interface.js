@@ -611,6 +611,12 @@ function bottomBar(){
     glyph(i?'army':'base',sx+21,by+19,i?CYAN:WHITE,.81);
     label(i?'Армия '+army.length:'Штаб'+(game.bases(me).length>1?' × '+game.bases(me).length:''),sx+40,by+20,15.5,WHITE,'left','Exo',qw-50);
   }
+  if(group.length){
+    const dw=qw-7,dy=y-41;
+    btn('deselect',sx,dy,dw,34,()=>{select([]);audio.play('ok');},RED,true);
+    glyph('close',sx+20,dy+17,RED,.74);
+    label('Снять',sx+36,dy+17,14.5,WHITE,'left','Exo',dw-44);
+  }
   if(group.length===1&&!mode&&!e.illusion&&['wing','scout','tank','cruiser'].includes(e.kind)){
     const a=stats(e.kind,e.race),left=194+sl,width=Math.min(split-left-4,282),bar=y-30;
     const power=Math.round(game.attackPower(e)*10)/10;
@@ -622,7 +628,7 @@ function bottomBar(){
     gem(2,left+width-45,bar+14,.58);
     label(String(a.supply),left+width-28,bar+14,14,WHITE);
     if(a.shieldBonus){
-      const bx=left+width+5,bw=Math.min(202,Math.max(110,rt-bx-6));
+      const bx=left+width+5,bw=Math.min(202,Math.max(110,sx-bx-6));
       plate(bx,bar,bw,27,'#0a2441f5','#41bde3',5);
       glyph('guard',bx+16,bar+13,CYAN,.67);
       label('Плазма  +'+Math.round(a.shieldBonus*100)+'% по щитам',bx+32,bar+14,14,CYAN,'left','Exo',bw-41);
