@@ -67,6 +67,7 @@ function applyOrder(t,o){
   game.command(group,o.cmd,p,o.cmd==='focus'?other.id:0);return '';
 }
 function issue(cmd,group,values={}){
+  if(game.s.paused&&cmd!=='tactics')return 'Игра на паузе';
   const order={cmd,ids:group.map(b=>b.id),...values};
   if(lan.playing&&me!==0){
     if(cmd==='build'){
@@ -253,6 +254,8 @@ const lan={
     }
   },
   animate(dt){
+    for(const f of game.effects)f.t+=dt;
+    game.effects=game.effects.filter(f=>f.t<f.life);
     if(game.s.paused){
       if(!game.s.result&&elapsed-this.received>18)this.leave('Ведущий не отвечает');
       return;
@@ -261,8 +264,7 @@ const lan={
     for(const b of game.all)if(b.endX!==undefined){
       b.x+=(b.endX-b.x)*alpha;b.y+=(b.endY-b.y)*alpha;
     }
-    for(const f of game.effects)f.t+=dt;
-    game.effects=game.effects.filter(f=>f.t<f.life);game.alarm=Math.max(0,game.alarm-dt);
+    game.alarm=Math.max(0,game.alarm-dt);
     if(!game.s.result&&elapsed-this.received>18)this.leave('Ведущий не отвечает');
   },
   dispatch(ev){

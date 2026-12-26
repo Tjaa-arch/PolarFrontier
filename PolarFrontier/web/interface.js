@@ -242,13 +242,25 @@ function topBar(){
   label(game.race(me).name+'   /   '+(lan.playing?'Сетевая игра':isCr?'Творческий  ▾':'Выбор расы  ▾'),
     63+sl,35,14.5,isCr?GOLD:game.race(me).color,'left','Exo',171);
   zone('setup',0,0,243+sl,48,()=>openModal(lan.playing?'pause':'level'));
-  poly([0,52,249+sl,52,232+sl,84,0,84],'#071423e8','#53687b');
-  poly([sl,52,sl+5,52,sl+5,84,sl,84],GOLD);
-  glyph('target',22+sl,67,GOLD,.65);
-  const chosen=objective()?objective().team:me,bases=enemyBases();
-  const goal=spectating()?'Режим наблюдения':bases.length>1?'Цель · '+TEAM[chosen]+'  '+(bases.indexOf(objective())+1)+'/'+bases.length+'  ›':'Уничтожьте штаб врага';
-  label(goal,40+sl,67,15.4,lan.playing&&!spectating()?PAINT[chosen]:'#fff1d6');
-  zone('objective',0,52,238+sl,33,cycleObjective);
+  if(!spectating()){
+    const allDrones=game.all.filter(u=>u.team===me&&u.kind==='drone'&&!u.illusion&&u.hp>0&&!u.parent);
+    const freeDrones=allDrones.filter(u=>u.order!=='gather'&&!u.cast&&!u.constructing&&!u.converting&&!u.repair&&!u.goal);
+    const cur=view()[0];
+    const pickDrone=list=>{
+      if(!list.length){toast('Нет доступных дронов',GOLD);return;}
+      const idx=cur&&cur.kind==='drone'?list.indexOf(cur):-1;
+      const next=list[(idx+1)%list.length];
+      select([next]);centerOn(next);
+    };
+    const dx=6+sl,dy=54,fw=128,aw=106;
+    btn('freeDrones',dx,dy,fw,29,()=>pickDrone(freeDrones.length?freeDrones:allDrones),freeDrones.length?GOLD:'',true);
+    iconSprite('drone',dx+17,dy+14.5,20,game.s.races[me]);
+    label('Своб. '+freeDrones.length,dx+33,dy+15,13.5,freeDrones.length?GOLD:DIM,'left','Russo',fw-38);
+
+    btn('allDrones',dx+fw+5,dy,aw,29,()=>pickDrone(allDrones),allDrones.length?CYAN:'',true);
+    iconSprite('drone',dx+fw+22,dy+14.5,20,game.s.races[me]);
+    label('Все '+allDrones.length,dx+fw+37,dy+15,13.5,allDrones.length?WHITE:DIM,'left','Russo',aw-42);
+  }
   if(!spectating()&&!modal){
     const tac=game.tactics(me);
     const fTag=tac.fire==='focus'?'10→1':tac.fire==='duel'?'1×1':'Авто';
@@ -657,7 +669,7 @@ function bottomBar(){
   }
   const sx=rt-qw-2;
   for(let i=0;i<2;i++){
-    const by=y+8+i*45, skipS=game.tactics(me).skipSpies, army=game.side(me).filter(u=>isArmy(u)&&(!skipS||u.kind!=='spy'));
+    const by=y+8+i*45, army=game.side(me).filter(u=>isArmy(u)&&u.kind!=='spy');
     btn(i?'army':'home',sx,by,qw-7,39,i?selectAll:home,i?CYAN:'',true);
     glyph(i?'army':'base',sx+21,by+19,i?CYAN:WHITE,.81);
     label(i?'Армия '+army.length:'Штаб'+(game.bases(me).length>1?' × '+game.bases(me).length:''),sx+40,by+20,15.5,WHITE,'left','Exo',qw-50);
@@ -994,7 +1006,7 @@ function specialistBar(){
 function tacticsPopup(){
   if(!tacticsOpen||modal||spectating())return;
   const tac=game.tactics(me);
-  const x=250+safe.l,y=87,w=284,h=156;
+  const x=250+safe.l,y=87,w=284,h=118;
   const apply=patch=>{
     const err=issue('tactics',[],{tactics:patch});
     if(err)warn(err);
@@ -1019,11 +1031,6 @@ function tacticsPopup(){
     btn('tacP-'+k,bx,y+83,129,28,()=>apply({prio:k}),on?GOLD:'',true);
     label(txt,bx+64.5,y+97,13,on?GOLD:WHITE,'center','Russo',120);
   });
-
-  const sOn=tac.skipSpies;
-  btn('tacSpy',x+10,y+119,w-20,28,()=>apply({skipSpies:!sOn}),sOn?LIME:'',true);
-  label('Шпионы при «Армия / 2»:',x+20,y+133,12.5,DIM,'left','Exo',156);
-  label(sOn?'Отдельно':'С армией',x+w-20,y+133,13,sOn?LIME:GOLD,'right','Russo',96);
 }
 function draw(){
   c.setTransform(pixelScale,0,0,pixelScale,0,0);

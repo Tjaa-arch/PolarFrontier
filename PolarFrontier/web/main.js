@@ -27,10 +27,19 @@ function focusArmy(list){
   centerOn(center);
 }
 function selectAll(){
-  const skipSpies=game.tactics(me).skipSpies;
-  const army=game.all.filter(e=>e.team===me&&isArmy(e)&&(!skipSpies||e.kind!=='spy'));
-  if(!army.length){toast('Закажите боевые машины на заводе',GOLD);return;}
-  select(army);focusArmy(army);
+  const withSpies=game.all.filter(e=>e.team===me&&isArmy(e));
+  if(!withSpies.length){toast('Закажите боевые машины на заводе',GOLD);return;}
+  const noSpies=withSpies.filter(e=>e.kind!=='spy');
+  const cur=view();
+  const hasSpies=withSpies.length>noSpies.length;
+  const isNoSpiesSelected=noSpies.length>0&&cur.length===noSpies.length&&
+    cur.every(u=>u.team===me&&isArmy(u)&&u.kind!=='spy');
+  // 1-е нажатие: армия без шпионов. 2-е нажатие: армия + шпионы. 3-е нажатие: снова без шпионов.
+  const pick=(isNoSpiesSelected&&hasSpies)||!noSpies.length?withSpies:noSpies;
+  select(pick);focusArmy(pick);
+  if(hasSpies&&noSpies.length){
+    toast(pick===withSpies?'Армия + шпионы ('+pick.length+')':'Армия без шпионов ('+pick.length+')',pick===withSpies?GOLD:CYAN);
+  }
 }
 function baseView(){
   const north=basePos[me].y<H/2;
@@ -432,6 +441,8 @@ function nextFrame(now){
       }else{
         if(lan.playing&&game.s.paused){
           carry=0;
+          for(const f of game.effects)f.t+=dt;
+          if(game.effects.length)game.effects=game.effects.filter(f=>f.t<f.life);
           if(elapsed-lan.lastSync>=.5)lan.broadcast();
         }else{
           carry+=dt*speed;
