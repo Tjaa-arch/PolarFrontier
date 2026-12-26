@@ -314,6 +314,32 @@ public final class PolarFrontierPC {
             }
             bytes = html.getBytes(StandardCharsets.UTF_8);
         }
+        String range = ex.getRequestHeaders().getFirst("Range");
+        if (range != null && range.startsWith("bytes=") && bytes.length > 0) {
+            try {
+                String spec = range.substring(6).trim();
+                int dash = spec.indexOf('-');
+                if (dash >= 0) {
+                    String a = spec.substring(0, dash).trim();
+                    String b = spec.substring(dash + 1).trim();
+                    int start = a.isEmpty() ? Math.max(0, bytes.length - Integer.parseInt(b)) : Integer.parseInt(a);
+                    int end = (a.isEmpty() || b.isEmpty()) ? bytes.length - 1 : Math.min(bytes.length - 1, Integer.parseInt(b));
+                    if (start >= 0 && start <= end && start < bytes.length) {
+                        int len = end - start + 1;
+                        Headers h = ex.getResponseHeaders();
+                        h.set("Content-Type", mime(reqPath));
+                        h.set("Accept-Ranges", "bytes");
+                        h.set("Content-Range", "bytes " + start + "-" + end + "/" + bytes.length);
+                        h.set("Cache-Control", "no-store");
+                        ex.sendResponseHeaders(206, len);
+                        try (OutputStream os = ex.getResponseBody()) {
+                            os.write(bytes, start, len);
+                        }
+                        return;
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
         sendBytes(ex, 200, mime(reqPath), bytes);
     }
 

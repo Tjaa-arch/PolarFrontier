@@ -25,9 +25,12 @@ import android.widget.FrameLayout;
 import android.window.OnBackInvokedDispatcher;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 
 public final class GameActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
@@ -102,6 +105,35 @@ public final class GameActivity extends Activity {
                     String type = mime(name);
                     String charset = type.startsWith("text/") || type.equals("application/javascript")
                             || type.equals("application/json") ? "UTF-8" : null;
+                    Map<String, String> reqHeaders = request.getRequestHeaders();
+                    String range = reqHeaders != null ? reqHeaders.get("Range") : null;
+                    if (range == null && reqHeaders != null) range = reqHeaders.get("range");
+                    if (range != null && range.startsWith("bytes=") && type.startsWith("audio/")) {
+                        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                        try (InputStream in = files.open(name, AssetManager.ACCESS_STREAMING)) {
+                            byte[] chunk = new byte[16384];
+                            int n;
+                            while ((n = in.read(chunk)) != -1) buf.write(chunk, 0, n);
+                        }
+                        byte[] bytes = buf.toByteArray();
+                        String spec = range.substring(6).trim();
+                        int dash = spec.indexOf('-');
+                        if (dash >= 0 && bytes.length > 0) {
+                            String a = spec.substring(0, dash).trim();
+                            String b = spec.substring(dash + 1).trim();
+                            int start = a.isEmpty() ? Math.max(0, bytes.length - Integer.parseInt(b)) : Integer.parseInt(a);
+                            int end = (a.isEmpty() || b.isEmpty()) ? bytes.length - 1 : Math.min(bytes.length - 1, Integer.parseInt(b));
+                            if (start >= 0 && start <= end && start < bytes.length) {
+                                int len = end - start + 1;
+                                Map<String, String> headers = new HashMap<>();
+                                headers.put("Accept-Ranges", "bytes");
+                                headers.put("Content-Range", "bytes " + start + "-" + end + "/" + bytes.length);
+                                headers.put("Content-Length", String.valueOf(len));
+                                return new WebResourceResponse(type, null, 206, "Partial Content",
+                                        headers, new ByteArrayInputStream(bytes, start, len));
+                            }
+                        }
+                    }
                     InputStream body = files.open(name, AssetManager.ACCESS_STREAMING);
                     return new WebResourceResponse(type, charset, body);
                 } catch (IOException missing) {

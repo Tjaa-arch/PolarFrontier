@@ -1,10 +1,13 @@
 'use strict';
-// Local synthesizer + sequential background music playlist.
+// Local synthesizer + deterministic 3-track circular background music playlist.
 const audio={
   on:true, ctx:null, last:{},
   sfxVol:0.8, musicVol:0.55,
   tracks:['music/track1.mp3','music/track2.mp3','music/track3.mp3'],
-  trackIdx:0, bgm:null, pausedByBg:false,
+  trackIdx:0, started:false, pausedByBg:false,
+  musicGain:null, musicSrc:null, musicBuf:null, musicBufIdx:-1,
+  musicOffset:0, musicStartedAt:0, musicLoading:false, musicGen:0,
+  bgm:null, useHtmlFallback:false,
   loadPrefs(){
     try{
       const raw=localStorage.getItem('pf_audio_v1');
@@ -21,16 +24,40 @@ const audio={
       localStorage.setItem('pf_audio_v1',JSON.stringify({on:this.on,sfxVol:this.sfxVol,musicVol:this.musicVol}));
     }catch(e){}
   },
+  ensureContext(){
+    if(this.ctx)return this.ctx;
+    try{
+      const AC=window.AudioContext||window.webkitAudioContext;
+      if(!AC)return null;
+      const c=this.ctx=new AC();
+      this.master=c.createGain();
+      this.master.gain.value=this.on?0.42*this.sfxVol:0;
+      this.master.connect(c.destination);
+      this.musicGain=c.createGain();
+      this.musicGain.gain.value=this.on?this.musicVol:0;
+      this.musicGain.connect(c.destination);
+      this.noise=c.createBuffer(1,c.sampleRate,c.sampleRate);
+      const samples=this.noise.getChannelData(0);
+      for(let i=0;i<samples.length;i++)samples[i]=Math.random()*2-1;
+      return c;
+    }catch(e){
+      return null;
+    }
+  },
   applyVolumes(){
     if(this.master)this.master.gain.value=this.on?0.42*this.sfxVol:0;
-    if(this.bgm){
-      const mv=this.on?this.musicVol:0;
+    const mv=this.on?this.musicVol:0;
+    if(this.musicGain)this.musicGain.gain.value=mv;
+    if(this.useHtmlFallback&&this.bgm){
       this.bgm.volume=mv;
-      if(mv<=0.001){
-        if(!this.bgm.paused)this.bgm.pause();
-      }else if(!this.pausedByBg&&this.bgm.paused){
-        this.bgm.play().catch(()=>{});
-      }
+      if(mv<=0.001){if(!this.bgm.paused)this.bgm.pause();}
+      else if(this.started&&!this.pausedByBg&&this.bgm.paused)this.bgm.play().catch(()=>{});
+      return;
+    }
+    if(mv<=0.001){
+      this.pauseMusicNode();
+    }else if(this.started&&!this.pausedByBg){
+      this.ensureMusic();
     }
   },
   setSfxVol(v){
@@ -42,7 +69,7 @@ const audio={
   setMusicVol(v){
     this.musicVol=Math.max(0,Math.min(1,v));
     if(this.musicVol>0.001&&!this.on)this.on=true;
-    if(!this.bgm&&this.musicVol>0.001)this.initMusic();
+    if(this.musicVol>0.001)this.started=true;
     this.applyVolumes();
     this.savePrefs();
   },
@@ -52,61 +79,154 @@ const audio={
     this.applyVolumes();
     this.savePrefs();
   },
-  initMusic(){
-    if(this.bgm||!this.tracks.length)return;
-    try{
-      const el=new Audio();
-      el.preload='auto';
-      el.src=this.tracks[this.trackIdx];
-      el.volume=this.on?this.musicVol:0;
-      el.addEventListener('ended',()=>this.nextTrack());
-      this.bgm=el;
-    }catch(e){}
+  pauseMusicNode(){
+    if(!this.musicSrc)return;
+    const src=this.musicSrc;
+    this.musicSrc=null;
+    src._manualStop=true;
+    if(this.ctx&&this.musicBuf){
+      const played=this.ctx.currentTime-this.musicStartedAt;
+      this.musicOffset=Math.max(0,Math.min(Math.max(0,this.musicBuf.duration-0.05),played));
+    }
+    try{src.stop();}catch(e){}
+    try{src.disconnect();}catch(e){}
   },
-  nextTrack(){
+  startBufferNode(gen){
+    if(!this.ctx||!this.musicGain||!this.musicBuf||this.musicBufIdx!==this.trackIdx)return;
+    if(!this.on||this.musicVol<=0.001||this.pausedByBg)return;
+    this.pauseMusicNode();
+    const src=this.ctx.createBufferSource();
+    src.buffer=this.musicBuf;
+    src._manualStop=false;
+    src.connect(this.musicGain);
+    const offset=Math.max(0,Math.min(Math.max(0,this.musicBuf.duration-0.05),this.musicOffset||0));
+    this.musicStartedAt=this.ctx.currentTime-offset;
+    this.musicSrc=src;
+    src.onended=()=>{
+      if(src._manualStop||gen!==this.musicGen)return;
+      if(this.musicSrc===src)this.musicSrc=null;
+      try{src.disconnect();}catch(e){}
+      // Strictly advance 0 -> 1 -> 2 -> 0 -> 1 -> 2... without losing any track.
+      this.musicBuf=null;
+      this.musicBufIdx=-1;
+      this.musicOffset=0;
+      this.trackIdx=(this.trackIdx+1)%this.tracks.length;
+      this.loadAndPlayTrack(this.trackIdx);
+    };
+    try{
+      src.start(0,offset);
+    }catch(e){
+      this.musicSrc=null;
+    }
+  },
+  loadAndPlayTrack(idx){
+    if(!this.tracks.length)return;
+    const c=this.ensureContext();
+    if(!c||typeof window.fetch!=='function'){
+      this.useHtmlFallback=true;
+      this.startHtmlFallback();
+      return;
+    }
+    if(c.state==='suspended'||c.state==='interrupted')c.resume().catch(()=>{});
+    if(this.musicBuf&&this.musicBufIdx===idx){
+      this.startBufferNode(this.musicGen);
+      return;
+    }
+    if(this.musicLoading&&this.trackIdx===idx)return;
+    const gen=++this.musicGen;
+    this.trackIdx=idx;
+    this.musicLoading=true;
+    const url=this.tracks[idx];
+    fetch(url).then(r=>{
+      if(!r.ok)throw new Error('HTTP '+r.status);
+      return r.arrayBuffer();
+    }).then(ab=>c.decodeAudioData(ab)).then(decoded=>{
+      if(gen!==this.musicGen)return;
+      this.musicLoading=false;
+      this.musicBuf=decoded;
+      this.musicBufIdx=idx;
+      this.musicOffset=0;
+      this.startBufferNode(gen);
+    }).catch(()=>{
+      if(gen!==this.musicGen)return;
+      this.musicLoading=false;
+      // Fallback to HTML5 Audio if WebAudio fetch/decode fails for any reason.
+      this.useHtmlFallback=true;
+      this.startHtmlFallback();
+    });
+  },
+  startHtmlFallback(){
+    if(!this.tracks.length)return;
+    if(!this.bgm){
+      try{
+        const el=new Audio();
+        el.preload='auto';
+        el.loop=false;
+        el.addEventListener('ended',()=>this.nextHtmlTrack());
+        el.addEventListener('error',()=>{setTimeout(()=>this.nextHtmlTrack(),400);});
+        this.bgm=el;
+      }catch(e){return;}
+    }
+    const want=this.tracks[this.trackIdx];
+    if(!this.bgm.getAttribute('data-track')||this.bgm.getAttribute('data-track')!==want){
+      this.bgm.setAttribute('data-track',want);
+      this.bgm.src=want;
+      this.bgm.load();
+    }
+    this.bgm.volume=this.on?this.musicVol:0;
+    if(this.on&&this.musicVol>0.001&&!this.pausedByBg&&this.bgm.paused){
+      this.bgm.play().catch(()=>{});
+    }
+  },
+  nextHtmlTrack(){
     if(!this.bgm||!this.tracks.length)return;
     this.trackIdx=(this.trackIdx+1)%this.tracks.length;
-    this.bgm.src=this.tracks[this.trackIdx];
-    this.bgm.currentTime=0;
+    const want=this.tracks[this.trackIdx];
+    this.bgm.setAttribute('data-track',want);
+    this.bgm.src=want;
+    this.bgm.load();
     if(this.on&&this.musicVol>0.001&&!this.pausedByBg){
       this.bgm.volume=this.musicVol;
       this.bgm.play().catch(()=>{});
     }
   },
+  ensureMusic(){
+    if(!this.started||!this.on||this.musicVol<=0.001||this.pausedByBg||!this.tracks.length)return;
+    if(this.useHtmlFallback){
+      if(!this.bgm)this.startHtmlFallback();
+      else if(this.bgm.ended)this.nextHtmlTrack();
+      else if(this.bgm.paused)this.bgm.play().catch(()=>{});
+      return;
+    }
+    const c=this.ensureContext();
+    if(!c)return;
+    if(c.state==='suspended'||c.state==='interrupted')c.resume().catch(()=>{});
+    if(this.musicSrc||this.musicLoading)return;
+    if(this.musicBuf&&this.musicBufIdx===this.trackIdx){
+      this.startBufferNode(this.musicGen);
+    }else{
+      this.loadAndPlayTrack(this.trackIdx);
+    }
+  },
   pauseBg(){
     this.pausedByBg=true;
+    this.pauseMusicNode();
     if(this.bgm&&!this.bgm.paused)this.bgm.pause();
   },
   resumeBg(){
     this.pausedByBg=false;
-    if(this.bgm&&this.on&&this.musicVol>0.001&&this.bgm.paused){
-      this.bgm.volume=this.musicVol;
-      this.bgm.play().catch(()=>{});
+    if(this.ctx&&(this.ctx.state==='suspended'||this.ctx.state==='interrupted')){
+      this.ctx.resume().catch(()=>{});
     }
+    this.ensureMusic();
   },
   start(){
+    this.started=true;
     this.pausedByBg=false;
     if(!this.on)return;
-    try{
-      if(!this.ctx){
-        const AC=window.AudioContext||window.webkitAudioContext;
-        if(AC){
-          const c=this.ctx=new AC();
-          this.master=c.createGain();
-          this.master.gain.value=0.42*this.sfxVol;
-          this.master.connect(c.destination);
-          this.noise=c.createBuffer(1,c.sampleRate,c.sampleRate);
-          const samples=this.noise.getChannelData(0);
-          for(let i=0;i<samples.length;i++)samples[i]=Math.random()*2-1;
-        }
-      }
-      if(this.ctx&&(this.ctx.state==='suspended'||this.ctx.state==='interrupted'))this.ctx.resume().catch(()=>{});
-    }catch(e){}
-    if(!this.bgm)this.initMusic();
-    if(this.bgm&&this.musicVol>0.001&&this.bgm.paused){
-      this.bgm.volume=this.musicVol;
-      this.bgm.play().catch(()=>{});
-    }
+    const c=this.ensureContext();
+    if(c&&(c.state==='suspended'||c.state==='interrupted'))c.resume().catch(()=>{});
+    this.ensureMusic();
   },
   tone(hz,end,dur,vol,type='sine',delay=0){
     const c=this.ctx, start=c.currentTime+delay, gain=c.createGain();
@@ -146,3 +266,4 @@ const audio={
   }
 };
 audio.loadPrefs();
+setInterval(()=>audio.ensureMusic(),1500);

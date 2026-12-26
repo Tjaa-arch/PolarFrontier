@@ -26,12 +26,15 @@ window.__pfSetCutout=function(l,t,r,b){
   if(typeof ready!=='undefined'&&ready&&typeof draw==='function')draw();
 };
 function constrain(){
+  const visH=Math.max(120,sh-154);
   const normal=Math.min(sw/585,sh/355);
-  cam.zoom=clamp(cam.zoom,Math.max(.4,sw/W/normal,sh/H/normal),2.8);
+  cam.zoom=clamp(cam.zoom,Math.max(.4,sw/W/normal,visH/H/normal),2.8);
   z=normal*cam.zoom;
-  const hx=sw/2/z, hy=(sh-51)/2/z;
-  cam.x=clamp(cam.x,hx,W-hx);
-  cam.y=clamp(cam.y,hy,H-sh/z+hy);
+  const hx=sw/2/z;
+  const minY=((sh-51)/2-52)/z;
+  const maxY=H-((sh-102)-(sh-51)/2)/z;
+  cam.x=clamp(cam.x,Math.min(hx,W/2),Math.max(hx,W-hx));
+  cam.y=clamp(cam.y,Math.min(minY,H/2),Math.max(minY,maxY));
 }
 function resize(){
   const rect=canvas.getBoundingClientRect();

@@ -27,15 +27,18 @@ function applyOrder(t,o){
   }
   if(game.s.paused)return 'Игра на паузе';
   if(!o||game.s.result||!game.hq(t)||!Array.isArray(o.ids)||o.ids.length<1||o.ids.length>128)return err;
-  const group=Array.from(new Set(o.ids)).map(id=>game.get(id)).filter(b=>b&&b.team===t&&!(b.fearUntil>game.s.time));
-  const e=group[0],p=o.p;
-  if(!e||e.build||group.some(u=>u.parent))return err;
-  if(group.some(u=>u.illusion)&&!['move','hold','advance','focus'].includes(o.cmd))return err;
+  const rawGroup=Array.from(new Set(o.ids)).map(id=>game.get(id)).filter(b=>b&&b.team===t&&b.hp>0);
+  const group=rawGroup.filter(b=>!(b.fearUntil>game.s.time));
+  if(!group.length&&rawGroup.length)return 'Юниты в панике';
+  const e=group[0];
+  const p=o.p&&Number.isFinite(o.p.x)&&Number.isFinite(o.p.y)?point(clamp(o.p.x,0,W),clamp(o.p.y,0,H)):null;
+  if(!e||(group.length===1&&(e.build||e.parent)))return err;
+  if(group.some(u=>u.illusion)&&!['move','hold','advance','focus','patrol'].includes(o.cmd))return err;
   if(o.cmd==='burrow'&&typeof o.on==='boolean')return game.burrow(group,o.on);
-  const placed=p&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&p.x>=0&&p.y>=0&&p.x<=W&&p.y<=H;
+  const placed=Boolean(p);
   const pointOrNull=placed?point(p.x,p.y):null;
-  if(group.length===1&&e.buried&&!(o.cmd==='skill'&&o.skill==='infect'))return 'Сначала выйдите на поверхность';
-  if(group.length===1&&e.charge)return 'Идёт зарядка энергопушки';
+  if(group.every(u=>u.buried)&&!(o.cmd==='skill'&&o.skill==='infect'))return 'Сначала выйдите на поверхность';
+  if(group.length===1&&e.charge&&o.cmd!=='move'&&o.cmd!=='hold')return 'Идёт зарядка энергопушки';
   if(o.cmd==='sense')return game.sense(e);
   if(o.cmd==='radar')return game.radar(e);
   if(o.cmd==='cannon')return game.orderCannon(e,game.get(o.enemy),pointOrNull);
@@ -59,12 +62,13 @@ function applyOrder(t,o){
     game.gather(e,o.node);return '';
   }
   if(o.cmd==='idle'&&e.kind==='drone'){game.set(e,'idle');return '';}
-  if(group.some(b=>isBuilding(b)||(!isArmy(b)&&o.cmd!=='move')))return err;
-  if(o.cmd==='hold'){game.command(group,'hold');return '';}
+  const movers=group.filter(b=>!isBuilding(b)&&!b.build&&!b.parent);
+  if(!movers.length)return err;
+  if(o.cmd==='hold'){game.command(movers,'hold');return '';}
   if(!placed||!['advance','move','focus','patrol'].includes(o.cmd))return err;
   const other=game.get(o.enemy);
   if(o.cmd==='focus'&&(!other||other.team===t||!game.visible(other,t)))return 'Цель пропала из вида';
-  game.command(group,o.cmd,p,o.cmd==='focus'?other.id:0);return '';
+  game.command(movers,o.cmd,p,o.cmd==='focus'?other.id:0);return '';
 }
 function issue(cmd,group,values={}){
   if(game.s.paused&&cmd!=='tactics')return 'Игра на паузе';

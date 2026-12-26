@@ -201,7 +201,8 @@ function pickQuickActor(e,at){
   return best||e;
 }
 function fieldTap(p){
-  const at=worldPos(p),group=view(),b=entityAt(at);
+  const atRaw=worldPos(p),at=point(clamp(atRaw.x,16,W-16),clamp(atRaw.y,16,H-16));
+  const group=view(),b=entityAt(atRaw);
   if(mode==='creativePlace'){
     const cr=game.s.creative||{},pt=cr.placeTeam||0;
     const pr=validRace(cr.placeRace)?cr.placeRace:game.s.races[pt];
@@ -315,21 +316,36 @@ function fieldTap(p){
     return;
   }
   if(b&&b.team===me){
-    if(b.parent){select([game.get(b.parent)]);return;}
-    if(isArmy(b)&&lastTap&&lastTap.kind===b.kind&&elapsed-lastTap.time<.36){
-      select(game.all.filter(q=>q.kind===b.kind&&q.race===b.race&&q.team===me&&inScreen(q)&&!q.parent));
-    }else select([b]);
-    lastTap={kind:b.kind,time:elapsed};audio.play('ok');return;
+    // Не перехватываем клик на автономных пчёл/перехватчиков (b.parent), когда игрок отдаёт приказ выбранному отряду.
+    if(b.parent){
+      if(!group.length||isBuilding(e)){select([game.get(b.parent)]);audio.play('ok');return;}
+    }else{
+      if(isArmy(b)&&lastTap&&lastTap.kind===b.kind&&elapsed-lastTap.time<.36){
+        select(game.all.filter(q=>q.kind===b.kind&&q.race===b.race&&q.team===me&&inScreen(q)&&!q.parent));
+      }else select([b]);
+      lastTap={kind:b.kind,time:elapsed};audio.play('ok');return;
+    }
   }
   lastTap=null;
-  if(e.kind==='drone'&&!e.illusion&&dep){
+  if(e.kind==='drone'&&group.length===1&&!e.illusion&&dep){
     issue('mine',[e],{node:dep.i});game.emit('waypoint',dep,{},.7);audio.play('move');return;
   }
-  if(b&&b.team!==me&&isArmy(e)){send(group,'focus',b,b.id);return;}
-  if(!isBuilding(e)){
-    const base=enemyBases().find(b=>dist(at,b)<64);
-    const nearEnemy=isArmy(e)&&game.all.find(q=>q.team!==me&&q.hp>0&&game.visible(q)&&dist(at,q)<=110);
-    if(isArmy(e)&&base)send(group,'advance',base);
+  const hasArmed=group.some(u=>units[u.kind].damage&&!isBuilding(u));
+  if(b&&b.team!==me&&hasArmed){send(group,'focus',b,b.id);return;}
+  if(group.some(u=>!isBuilding(u))){
+    const engaged=group.filter(u=>game.isEngaged(u));
+    const allEngaged=engaged.length>0&&engaged.length===group.length;
+    const base=hasArmed&&!allEngaged&&enemyBases().find(hq=>dist(at,hq)<56);
+    let nearEnemy=null;
+    if(hasArmed&&!allEngaged){
+      const cand=game.all.find(q=>q.team!==me&&q.hp>0&&game.visible(q)&&dist(at,q)<=units[q.kind].r+34);
+      if(cand){
+        // Если часть отряда в бою, но точка клика дальше от врага, чем сами сражающиеся юниты — это отступление ('move').
+        const retreating=engaged.length>0&&engaged.every(u=>dist(at,cand)>dist(u,cand)+14);
+        if(!retreating)nearEnemy=cand;
+      }
+    }
+    if(base)send(group,'advance',base);
     else if(nearEnemy)send(group,'advance',at);
     else send(group,'move',at);
     return;
@@ -397,7 +413,7 @@ function move(ev){
     drag.moved=true;drag.button.drag(p,drag.button);drag.prev=p;draw();return;
   }
   const a=drag.start;
-  if(!drag.moved&&Math.hypot(p.x-a.x,p.y-a.y)<8)return;
+  if(!drag.moved&&Math.hypot(p.x-a.x,p.y-a.y)<(drag.isMouse?9:13))return;
   // На ПК: зажатая ЛКМ выделяет юнитов рамкой; зажатая ПКМ / СКМ перемещает камеру.
   // На сенсорном экране: перетаскивание двигает камеру, удержание 340 мс открывает рамку.
   if(!marquee&&!drag.moved&&!drag.button&&!mode&&
@@ -424,7 +440,9 @@ function up(ev){
     let list=game.all.filter(e=>isArmy(e)&&inBox(e));
     if(!list.length)list=game.all.filter(e=>e.kind==='drone'&&!e.illusion&&inBox(e));
     if(list.length){select(list);audio.play('ok');}
-    else toast('В рамке нет юнитов',GOLD);
+    else if(old.isMouse&&!modal&&view().length&&performance.now()-old.at<185&&Math.hypot(x2-x,y2-y)<26){
+      fieldTap(p);
+    }else toast('В рамке нет юнитов',GOLD);
   }else if(old.mouseBtn===2&&!old.moved&&!modal){
     if(mode){clearMode();audio.play('ok');}
     else if(view().length){select([]);audio.play('ok');}

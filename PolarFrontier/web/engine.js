@@ -198,9 +198,17 @@ class Navigation {
     // A shoreline deposit may lie in the safety margin of a blocked tile.
     // Pick its closest walkable point, even when a farther one is on our side.
     const dest=this.free(b,ore[b.i]===b?b:a);
+    if(!dest)return [];
     if(this.clear(a,dest))return [dest];
-    const start=gridIndex(a),goal=gridIndex(dest);
-    if(this.mask[start])return [];
+    let start=gridIndex(a);
+    const goal=gridIndex(dest);
+    let escape=null;
+    if(this.mask[start]){
+      escape=this.free(a,dest);
+      if(!escape)return [dest];
+      start=gridIndex(escape);
+      if(start===goal)return dist(a,escape)>2?[escape,dest]:[dest];
+    }
     // Reuse A* scratch space. pos is zero for unseen cells, negative after
     // visiting, and otherwise the cell's index in the binary min-heap.
     if(!this.search){
@@ -217,14 +225,16 @@ class Navigation {
       if(n===goal){
         // Only retain bends. Use the real endpoints so an off-centre start
         // cannot cut across the edge of a lake on its way to the first bend.
+        const anchor=escape||a;
         const trail=[dest];let tail=dest;
         while(n!==start){
           const parent=prev[n];
-          if(!this.clear(tail,parent===start?a:points[parent])){
+          if(!this.clear(tail,parent===start?anchor:points[parent])){
             trail.push(points[n]);tail=points[n];
           }
           n=parent;
         }
+        if(escape&&dist(a,escape)>2)trail.push(escape);
         trail.reverse();
         this.routes.set(a,{x:b.x,y:b.y,trail});
         return trail;
@@ -257,7 +267,7 @@ class Navigation {
         heap[slot]=k;pos[k]=slot;
       }
     }
-    return [];
+    return escape?[escape]:[];
   }
 }
 
@@ -1512,10 +1522,15 @@ class Match {
     return !!(e.cloaked||e.buried)&&!this.visible(e,t);
   }
   set(e,order,dest=null,target=0){
-    if(e.buried||e.charge)return;
+    if(e.buried)return;
+    if(e.charge){
+      if(order==='move'||order==='hold')this.cancelCharge(e);
+      else return;
+    }
     delete e.cast;delete e.patrol;delete e.converting;delete e.dismantle;delete e.constructing;
     if(e.repair){e.repair=false;delete e.patient;}
     if(order==='focus'&&e.cloaked)e.cloaked=false;
+    if(order==='move')e.holdAssistUntil=this.s.time+3.5;
     e.goal=dest?point(dest.x,dest.y):null;
     e.order=order; e.target=target; e.trail=[]; e.repath=0;
     e.mine=-1; e.mining=0; e.pace=0;
@@ -1524,24 +1539,38 @@ class Match {
     this.set(e,'gather'); e.mine=index;
   }
   command(group,order,dest,target){
-    group=group.filter(e=>!e.buried&&!e.charge);
+    group=group.filter(e=>!e.buried&&(!e.charge||order==='move'||order==='hold'));
     const n=group.length, cols=Math.ceil(Math.sqrt(n));
-    const pace=group.length?Math.min(...group.map(e=>stats(e.kind,e.race).speed)):0;
+    if(!n)return;
+    const hasUnengaged=group.some(e=>isArmy(e)&&!this.isEngaged(e));
+    const targetObj=target?this.get(target):null;
+    const armyList=group.filter(u=>units[u.kind].damage&&!isBuilding(u));
+    const pace=armyList.length?Math.min(...armyList.map(e=>stats(e.kind,e.race).speed)):0;
     group.sort((a,b)=>a.y-b.y||a.x-b.x);
     for(let i=0;i<n;i++){
       const e=group[i];
-      // Если армия частично уже в бою, при приказе атаковать не срываем уже стреляющих юнитов.
-      // При отступлении (order === 'move') или 'hold' подчиняются все без исключения.
-      if(n>1&&(order==='advance'||order==='focus')&&this.isEngaged(e))continue;
+      const unitOrder=!isArmy(e)&&(order==='advance'||order==='focus'||order==='patrol')?'move':order;
+      // Если армия частично в бою и часть подходит издалека, не срываем уже стреляющих юнитов при атаке.
+      // Если же все выделенные юниты уже в бою — сразу выполняем новый приказ игрока.
+      // При отступлении/перемещении (unitOrder === 'move') или 'hold' подчиняются все без исключения.
+      if(n>1&&hasUnengaged&&(unitOrder==='advance'||unitOrder==='focus')&&this.isEngaged(e)){
+        if(unitOrder==='focus'&&targetObj&&units[e.kind].damage&&
+           dist(e,targetObj)<=stats(e.kind,e.race).range+units[targetObj.kind].r+6){
+          e.target=target;
+        }
+        continue;
+      }
       let spot=dest;
-      if(dest&&!target&&n>1){
+      if(dest&&(!target||!units[e.kind].damage)&&n>1){
         const ox=(i%cols-(Math.min(cols,n-Math.floor(i/cols)*cols)-1)/2)*33;
         const oy=(Math.floor(i/cols)-(Math.ceil(n/cols)-1)/2)*25;
-        spot=point(clamp(dest.x+ox,82,W-82),clamp(dest.y+oy,76,H-76));
+        spot=point(clamp(dest.x+ox,68,W-68),clamp(dest.y+oy,68,H-68));
       }
-      this.set(e,order,spot,target);
-      if(order==='advance')e.pace=pace;
-      if(order==='patrol'&&spot)e.patrol={a:point(e.x,e.y),b:point(spot.x,spot.y),toB:true};
+      const unitTarget=units[e.kind].damage?target:0;
+      const unitFinalOrder=!units[e.kind].damage&&unitOrder==='focus'?'move':unitOrder;
+      this.set(e,unitFinalOrder,spot,unitTarget);
+      if(unitFinalOrder==='advance'&&units[e.kind].damage)e.pace=pace;
+      if(unitFinalOrder==='patrol'&&spot)e.patrol={a:point(e.x,e.y),b:point(spot.x,spot.y),toB:true};
     }
   }
   walk(e,dest,dt,range=3){
@@ -2006,13 +2035,13 @@ class Match {
     }else if(!this.s.players&&!enemy.team&&isBuilding(enemy)&&this.s.time>this.s.alert){
       this.notify('База под огнём!','alarm');this.s.alert=this.s.time+9;this.alarm=2;
     }
-    // Если союзного юнита атакуют в пределах видимости других своих бойцов поблизости — они приходят на помощь.
+    // Если союзного юнита атакуют в пределах видимости других своих свободных боевых машин поблизости — они приходят на помощь.
     if(!isBuilding(enemy)&&!enemy.illusion&&e.team!==enemy.team&&enemy.hp>0){
       const canSeeAttacker=!this.hidden(e,enemy.team);
       for(const ally of this.all){
-        if(ally===enemy||ally.team!==enemy.team||ally.hp<=0||!isArmy(ally)||ally.illusion||ally.parent)continue;
-        if(ally.cloaked||ally.buried||ally.fearUntil>this.s.time||ally.charge)continue;
-        if(ally.order==='move'||ally.order==='hold'||ally.target)continue;
+        if(ally===enemy||ally.team!==enemy.team||ally.hp<=0||!units[ally.kind].damage||isBuilding(ally)||ally.illusion||ally.parent)continue;
+        if(ally.cloaked||ally.buried||ally.fearUntil>this.s.time||ally.charge||ally.holdAssistUntil>this.s.time)continue;
+        if(ally.order!=='idle'||ally.goal||ally.patrol||ally.cast||ally.target)continue;
         const vis=stats(ally.kind,ally.race).vision+35;
         if(dist(ally,enemy)<=vis){
           ally.order='advance';
@@ -2456,6 +2485,14 @@ class Match {
       else if(!a.building){
         if(e.repair)this.repairOne(e,dt);
         else if(e.kind==='drone'&&e.order==='gather')this.mine(e,dt);
+        else if(e.order==='patrol'&&e.patrol){
+          const dest=e.patrol.toB?e.patrol.b:e.patrol.a;
+          if(this.walk(e,dest,dt,10)){
+            e.patrol.toB=!e.patrol.toB;
+            e.goal=e.patrol.toB?e.patrol.b:e.patrol.a;
+            e.trail=[];
+          }
+        }
         else if(e.goal&&this.walk(e,e.goal,dt,4))this.set(e,'idle');
       }
       if(this.s.result)break;
