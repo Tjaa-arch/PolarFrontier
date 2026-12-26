@@ -341,53 +341,96 @@ function drawLabAnim(e,phase){
   if(e.kind!=='lab'||e.build||e.illusion)return;
   const x=e.x,y=e.y,t=elapsed+e.id*1.37;
   if(e.race===1){
-    // Люмены: летающие мини-кристаллы вокруг округлого гранёного сапфира (с сортировкой по глубине)
-    const cy=y-25,rx=25,ry=9;
+    // Люмены: 4 детализированных многогранных кристалла, летающих вокруг округлого сапфира
+    const cy=y-23,rx=26,ry=9.5;
     for(let i=0;i<4;i++){
-      const a=t*1.35+i*TAU/4;
+      const a=t*1.3+i*TAU/4;
       const inFront=Math.sin(a)>=0;
       if((phase==='front')!==inFront)continue;
       const cx=x+Math.cos(a)*rx;
-      const cz=cy+Math.sin(a)*ry+Math.sin(t*2.8+i*1.9)*2.4;
-      const sc=inFront?1:.82;
-      glow(cx,cz,7*sc,'#4ef2ff',inFront?.36:.2);
-      poly([cx,cz-5.2*sc,cx+3.2*sc,cz,cx,cz+5.2*sc,cx-3.2*sc,cz],'#48e8ff','#06101d',.9);
-      poly([cx,cz-4.2*sc,cx+1.6*sc,cz-0.6*sc,cx,cz+1.4*sc,cx-1.6*sc,cz-0.6*sc],'#d8ffff');
+      const cz=cy+Math.sin(a)*ry+Math.sin(t*2.6+i*1.9)*2.5;
+      const sc=inFront?1.08:.84;
+      // Мягкое сапфировое свечение и шлейф-искорка
+      glow(cx,cz,8.5*sc,'#3ce8ff',inFront?.40:.22);
+      const tx=x+Math.cos(a-.18)*rx,tz=cy+Math.sin(a-.18)*ry+Math.sin(t*2.6+i*1.9-.3)*2.5;
+      glow(tx,tz,3.5*sc,'#9ef8ff',inFront?.28:.14);
+      // Внешний контур кристалла
+      poly([cx,cz-6.4*sc,cx+3.6*sc,cz-.6*sc,cx+2.4*sc,cz+3.2*sc,cx,cz+6.4*sc,cx-2.4*sc,cz+3.2*sc,cx-3.6*sc,cz-.6*sc],'#1668d9','#06101d',1.0);
+      // Левая светлая грань
+      poly([cx,cz-5.6*sc,cx-3.1*sc,cz-.6*sc,cx-1.8*sc,cz+2.8*sc,cx,cz+5.5*sc],'#38dcff');
+      // Правая глубокая сапфировая грань
+      poly([cx,cz-5.6*sc,cx+3.1*sc,cz-.6*sc,cx+1.8*sc,cz+2.8*sc,cx,cz+5.5*sc],'#1a7cff');
+      // Верхний яркий блик
+      poly([cx,cz-5.5*sc,cx-1.5*sc,cz-1.2*sc,cx,cz+0.8*sc,cx+1.5*sc,cz-1.2*sc],'#e8ffff');
     }
     if(phase==='front'){
-      glow(x,cy-2,17,'#33b8ff',.14+.09*Math.sin(t*2.4));
+      glow(x,cy-2,18,'#33b8ff',.15+.10*Math.sin(t*2.4));
     }
   }else if(e.race===2&&phase==='front'){
-    // Хитары: мягкое пульсирующее свечение зелёного ока
-    const ey=y-27,pulse=.5+.5*Math.sin(t*3.8);
-    glow(x,ey,14,'#9bff2a',.22+.16*pulse);
-  }else if(e.race===0&&phase==='front'){
-    // Союз: периодическая работа 3D-принтера (движение каретки, луч, искры) и скан радиотелескопа
-    const cycle=t%6.4;
-    const working=Boolean(e.study)||cycle<4.1;
-    if(working){
-      const hx=x+Math.sin(t*2.9)*7.5;
-      const hy=y-23;
-      const tx=x+Math.sin(t*2.9+.35)*5.5;
-      const ty=y-11+Math.cos(t*4.1)*2.2;
-      // Движущаяся печатающая головка
-      fill(hx-3.5,hy-2,7,4.5,'#203347');
-      fill(hx-2.5,hy-1,5,2,'#82b8d9');
-      fill(hx-1,hy+1.5,2,2,'#62f3ff');
-      // Лазер печати на стол
-      line(hx,hy+3,tx,ty,'#45eeff88',2.4);
-      line(hx,hy+3,tx,ty,'#d8ffff',1);
-      glow(tx,ty,9,'#3ef0ff',.45+.25*Math.sin(t*14));
-      const sp=(t*3.5)%1;
-      fill(tx+Math.sin(t*19)*4*sp,ty-6*sp,1.6,1.6,WHITE);
+    // Хитары: яркое свечение глаза и пульсирующие синусоидальные линии из свечений по горизонтали
+    const ey=y-34,pulse=.5+.5*Math.sin(t*4.0);
+    glow(x,ey,17,'#9bff2a',.28+.22*pulse);
+    glow(x,ey,8,'#efffb8',.16+.14*pulse);
+    const wavePulse=.45+.55*Math.sin(t*3.2);
+    for(const dir of [-1,1]){
+      const steps=9;
+      c.save();
+      c.beginPath();
+      for(let s=0;s<=steps;s++){
+        const f=s/steps;
+        const sx=x+dir*(8+f*19);
+        const sy=ey+Math.sin(f*TAU*1.25-t*5.5)*(2.4+1.3*pulse);
+        if(s===0)c.moveTo(sx,sy);else c.lineTo(sx,sy);
+      }
+      c.strokeStyle='rgba(155,255,42,'+(0.32+0.38*wavePulse).toFixed(2)+')';
+      c.lineWidth=2.4;c.stroke();
+      c.strokeStyle='rgba(235,255,175,'+(0.42+0.42*wavePulse).toFixed(2)+')';
+      c.lineWidth=0.9;c.stroke();
+      c.restore();
+      for(let s=1;s<=steps;s+=2){
+        const f=s/steps;
+        const sx=x+dir*(8+f*19);
+        const sy=ey+Math.sin(f*TAU*1.25-t*5.5)*(2.4+1.3*pulse);
+        const fade=1-f*.55;
+        glow(sx,sy,4.2*fade,'#9bff2a',(.28+.38*wavePulse)*fade);
+      }
     }
-    // Небольшой радиотелескоп сверху справа: маячок и лёгкий импульс сканирования
-    const dx=x+20,dy=y-35;
+  }else if(e.race===0&&phase==='front'){
+    // Союз: детализированная анимация 3D-принтера (каретка, два лазера, скан-слой, искры) и радиотелескоп
+    const cycle=t%6.4;
+    const working=Boolean(e.study)||cycle<4.4;
+    if(working){
+      const hx=x+Math.sin(t*2.6)*7.5;
+      const hy=y-21;
+      const tx=x+Math.sin(t*2.6+.3)*4.5;
+      const ty=y-11+Math.cos(t*3.9)*2.4;
+      // Горизонтальная направляющая и детализированная печатающая каретка
+      fill(x-10,hy-1.5,20,1.2,'#162636');
+      fill(hx-4.5,hy-2.8,9,5.2,'#1b2d40');
+      fill(hx-3.5,hy-1.8,7,2.2,'#8ec4e6');
+      fill(hx-2.6,hy+1.4,1.6,1.8,'#58eeff');
+      fill(hx+1.0,hy+1.4,1.6,1.8,'#58eeff');
+      // Двойной сходящийся лазер печати
+      line(hx-1.8,hy+3,tx,ty,'#45eeff80',2.0);
+      line(hx+1.8,hy+3,tx,ty,'#45eeff80',2.0);
+      line(hx-1.8,hy+3,tx,ty,'#e0ffff',.85);
+      line(hx+1.8,hy+3,tx,ty,'#e0ffff',.85);
+      // Горизонтальный скан-слой печати на кубе
+      const layerY=y-8-((t*5.5)%8);
+      fill(x-5.5,layerY,11,1.3,'#8cf8ffbb');
+      glow(tx,ty,10,'#3ef0ff',.45+.28*Math.sin(t*15));
+      for(let i=0;i<3;i++){
+        const sp=(t*3.2+i*.33)%1;
+        fill(tx+Math.sin(t*14+i*5)*5*sp,ty-7*sp,1.4,1.4,i===0?WHITE:'#7cf6ff');
+      }
+    }
+    // Небольшой радиотелескоп сверху справа: маячок и волны сканирования
+    const dx=x+21,dy=y-35;
     const blink=.5+.5*Math.sin(t*4.2);
     glow(dx,dy,6,working?'#58eeff':'#ffaa33',.22+.32*blink);
     if(working){
       const wave=(t*.9)%1;
-      guardArc(dx-2,dy-1,4+wave*10,3+wave*7,-2.5,-1.1,'#58eeff',1.1*(1-wave));
+      guardArc(dx-2,dy-1,4+wave*10,3+wave*7,-2.5,-1.1,'#58eeff',1.15*(1-wave));
     }
   }
 }
