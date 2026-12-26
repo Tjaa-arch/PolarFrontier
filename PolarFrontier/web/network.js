@@ -88,10 +88,10 @@ function issue(cmd,group,values={}){
 }
 
 const lan={
-  active:false,playing:false,role:'',ip:'',error:'',slots:[],seats:[],backup:null,target:-1,
+  active:false,playing:false,role:'',ip:'',error:'',slots:[],seats:[],backup:null,target:-1,posMenu:-1,
   choice:0,area:1,ore:[4000,2000],startRes:[380,95],races:{},peer:0,lastSync:0,received:0,latest:0,sequence:0,
   send(id,msg){bridge.send(id,JSON.stringify(msg));},
-  screen(name){modal=name;lastView='';clearMode();banner=null;},
+  screen(name){modal=name;this.posMenu=-1;lastView='';clearMode();banner=null;},
   makeSeats(hostRace=0){
     return [
       {type:'human',id:0,race:validRace(hostRace)?hostRace:0,level:1,ally:0,pos:0},
@@ -116,15 +116,21 @@ const lan={
       for(let p=0;p<n;p++)if(!used.has(p)){s.pos=p;used.add(p);break;}
     }
   },
-  cyclePos(seat){
+  setPos(seat,targetPos){
     const list=this.activeSeats();
     const n=list.length;
-    if(n<2||!list.includes(seat))return;
+    if(n<2||!list.includes(seat)||!Number.isInteger(targetPos)||targetPos<0||targetPos>=n)return;
     this.normalizePositions();
-    const next=(seat.pos+1)%n;
-    const other=list.find(s=>s!==seat&&s.pos===next);
+    if(seat.pos===targetPos)return;
+    const other=list.find(s=>s!==seat&&s.pos===targetPos);
     if(other)other.pos=seat.pos;
-    seat.pos=next;
+    seat.pos=targetPos;
+  },
+  cyclePos(seat){
+    const list=this.activeSeats();
+    if(list.length<2||!list.includes(seat))return;
+    this.normalizePositions();
+    this.setPos(seat,(seat.pos+1)%list.length);
   },
   enter(){
     if(!bridge)return;
@@ -362,7 +368,11 @@ const lan={
       }
       if(!this.playing&&m.op==='pos'){
         const seat=this.seats.find(s=>s.type==='human'&&s.id===ev.id);
-        if(seat){this.cyclePos(seat);this.room();}
+        if(seat){
+          if(Number.isInteger(m.pos))this.setPos(seat,m.pos);
+          else this.cyclePos(seat);
+          this.room();
+        }
         return;
       }
       const t=this.slots.indexOf(ev.id);
@@ -548,10 +558,10 @@ function networkMenu(){
           label('Союз '+(ally+1),cardL+44.5,top+226.5,12.5,allyCol,'center','Russo',65);
           btn('seatPos'+i,cardL+83,top+207,71,39,()=>{
             if(count<2)return;
-            if(host){lan.cyclePos(seat);lan.room();}
-            else lan.send(0,{op:'pos'});
-          },count>=2?CYAN:'',true);
-          label(posTxt,cardL+118.5,top+226.5,12.5,count>=2?WHITE:DIM,'center','Russo',65);
+            lan.posMenu=lan.posMenu===i?-1:i;
+            lastView='';
+          },lan.posMenu===i?GOLD:count>=2?CYAN:'',true);
+          label(posTxt+(count>=2?' ▴':''),cardL+118.5,top+226.5,12,count>=2?WHITE:DIM,'center','Russo',65);
         }else{
           plate(cardL+9,top+207,71,39,'#061220',allyCol,5);
           label('Союз '+(ally+1),cardL+44.5,top+226.5,12.5,allyCol,'center','Russo',65);
@@ -616,6 +626,37 @@ function networkMenu(){
         text('Для начала боя нужно минимум 2 разных союза',460,14.5,GOLD);
       }
       button('netBack',host?'Закрыть комнату':'Выйти',0,498,266,46,back);
+    }
+    // Выпадающий вверх список оставшихся позиций на карте
+    if(lan.posMenu>=0&&lan.posMenu<4&&count>=2){
+      const si=lan.posMenu, seat=seats[si];
+      const activeIdx=seat&&(seat.type==='human'||seat.type==='bot')?activeList.indexOf(seat):-1;
+      const self=seat&&seat.type==='human'&&seat.id===(host?0:lan.peer);
+      if(activeIdx>=0&&(host||self)){
+        const curPos=Number.isInteger(seat.pos)&&seat.pos>=0&&seat.pos<count?seat.pos:activeIdx;
+        const choices=[];
+        for(let p=0;p<count;p++)if(p!==curPos)choices.push(p);
+        const pw=132,itemH=34,ph=choices.length*itemH+12;
+        const cardL=l+18+si*175;
+        const px=clamp(cardL+83+35-pw/2,l+12,l+w-pw-12);
+        const py=top+204-ph;
+        plate(px-2,py-2,pw+4,ph+4,'#030a14','#3c5a74',9,2);
+        plate(px,py,pw,ph,'#0a1d32f8',CYAN,7,1.4);
+        choices.forEach((p,idx)=>{
+          const iy=py+6+idx*itemH;
+          const holder=activeList.find(s=>s.pos===p);
+          const hIdx=holder?activeList.indexOf(holder):-1;
+          btn('pickPos-'+si+'-'+p,px+6,iy,pw-12,itemH-4,()=>{
+            lan.posMenu=-1;
+            if(host){lan.setPos(seat,p);lan.room();}
+            else lan.send(0,{op:'pos',pos:p});
+          },CYAN,true);
+          if(hIdx>=0)oval(px+20,iy+(itemH-4)/2,4.5,4.5,PAINT[hIdx]);
+          label(spawnLabel(count,p),px+(hIdx>=0?32:16),iy+(itemH-4)/2,13.5,WHITE,'left','Russo',pw-42);
+        });
+      }else{
+        lan.posMenu=-1;
+      }
     }
   }else if(modal==='netMenu'){
     const botEntries=game.s.bots?Object.entries(game.s.bots):[];

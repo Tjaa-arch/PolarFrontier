@@ -560,7 +560,20 @@ class Match {
         const make=(k,x,y,dir=7)=>{
           const d=mapSize===2?(dir+sp*4)%8:mapSize===3?(sp===1?(12-dir)%8:sp===2?(8-dir)%8:dir):
             (sp===1?(dir+4)%8:sp===2?(8-dir)%8:sp===3?(12-dir)%8:dir);
-          return this.spawn(k,team,rawBasePoint(sp,x,y),d);
+          let p=rawBasePoint(sp,x,y);
+          if(units[k].building&&k!=='hq'){
+            const r=units[k].r;
+            const bad=pt=>blocked(pt.x,pt.y,r+4)||this.all.some(b=>units[b.kind].building&&dist(b,pt)<r+units[b.kind].r+12);
+            if(bad(p)){
+              const hqPos=rawBasePos[sp];
+              outer:for(const rad of [96,126,156,186])for(let a=0;a<16;a++){
+                const ang=a*TAU/16;
+                const cand=point(clamp(hqPos.x+rad*Math.cos(ang),80,W-80),clamp(hqPos.y+rad*YS*Math.sin(ang),80,H-80));
+                if(!bad(cand)){p=cand;break outer;}
+              }
+            }
+          }
+          return this.spawn(k,team,p,d);
         };
         const botLv=players?this.s.bots?.[team]:(team?level:undefined);
         make('hq',280,690); make('factory',393,643);
@@ -2295,6 +2308,12 @@ class Match {
     for(const [x,y] of spots){
       const p=basePoint(bt,x,y);
       p.x+=at.x-basePos[bt].x;p.y+=at.y-basePos[bt].y;
+      if(!this.orderBuild(bt,worker,kind,p))return true;
+    }
+    // Запасной радиальный поиск (важно для позиции «Север» и тесных углов, где часть шаблонных точек у края карты).
+    for(const rad of [104,142,180,214])for(let i=0;i<12;i++){
+      const ang=i*TAU/12;
+      const p=point(clamp(at.x+rad*Math.cos(ang),76,W-76),clamp(at.y+rad*YS*Math.sin(ang),76,H-76));
       if(!this.orderBuild(bt,worker,kind,p))return true;
     }
     return false;
