@@ -689,11 +689,11 @@ function bottomBar(){
   }
 }
 function modalView(){
-  if(modal==='level'){withPanelScale(734,504,raceMenu);return;}
+  if(modal==='level'){withPanelScale(734,554,raceMenu);return;}
   if(modal==='creative'){withPanelScale(742,472,creativeMenu);return;}
   if(['lan','join','lobby','connecting','netMenu','leave'].includes(modal)){
     hits=[];zone('shade',0,0,sw,sh,null);fill(0,0,sw,sh,'#020c1ccc');
-    withPanelScale(modal==='lobby'?732:596,modal==='lobby'?460:432,networkMenu);return;
+    withPanelScale(modal==='lobby'?732:596,modal==='lobby'?504:432,networkMenu);return;
   }
   const help=modal==='help';
   const w=help?624:500,h=help?432:modal==='pause'?434:390;
@@ -993,7 +993,13 @@ function draw(){
   if(mode==='hangar'&&!modal)withPanelScale(718,406,hangarMenu);
   if(mode==='tech'&&!modal)withPanelScale(718,482,techMenu);
   if(mode==='lab'&&!modal)withPanelScale(718,482,labMenu);
-  if(!['build','hangar','tech','lab'].includes(mode)&&banner&&banner.end>elapsed){
+  if(lan.playing&&game.s.paused&&!modal){
+    const cx=safeCX(),pw=330;
+    plate(cx-pw/2,58,pw,40,'#09182af2',GOLD,8,1.8);
+    label('⏸ ПАУЗА'+(game.s.pausedBy>=0?' · '+TEAM[game.s.pausedBy]:''),cx-58,78,16,GOLD,'center','Russo',190);
+    btn('lanResumePill',cx+46,63,110,30,()=>lan.togglePause(),LIME,true);
+    label('Продолжить',cx+101,78,14,LIME,'center','Russo',100);
+  }else if(!['build','hangar','tech','lab'].includes(mode)&&banner&&banner.end>elapsed){
     const sl=safe.l,rt=sw-safe.r;
     const w=Math.min(Math.max(180,safeW()-365),Math.max(180,banner.text.length*8.4+38));
     const cx=Math.min(rt-w/2-8,Math.max(safeCX(),250+sl+w/2));
@@ -1024,8 +1030,9 @@ function dialogPanel(w,h,title){
 const mapTitle=a=>MAPS[a].name+' ×'+a;
 const nextArea=a=>a===4?1:a*2;
 function raceMenu(){
-  const {x,y,l}=dialogPanel(726,496,'ВЫБЕРИТЕ РАСУ');
+  const {x,y,l}=dialogPanel(726,546,'ВЫБЕРИТЕ РАСУ');
   if(!Array.isArray(setup.ore)||setup.ore.length!==2)setup.ore=DEFAULT_ORE.slice();
+  if(!Array.isArray(setup.startRes)||setup.startRes.length!==2)setup.startRes=DEFAULT_START.slice();
   const selectedRace=setup.race;
   for(let i=0;i<3;i++){
     const r=RACES[i],left=l+18+i*234,mid=left+111,on=i===selectedRace;
@@ -1075,10 +1082,24 @@ function raceMenu(){
     btn('oreInc'+i,ox+295,oreRowY+4,38,36,()=>stepOre(i,1000),'',true);
     label('+',ox+314,oreRowY+22,20,col,'center','Russo');
   }
-  btn('back',l+18,y+418,221,54,()=>{modal=setup.back;lastView='';});
-  label('Назад',l+129,y+445,18,WHITE,'center');
-  btn('startSolo',l+251,y+418,457,54,()=>newGame(setup.level,[setup.race,setup.opponent],setup.area,Boolean(setup.creative),setup.ore),setup.creative?GOLD:CYAN);
-  label(setup.creative?'Начать · Творческий режим':game.s.engaged&&!game.s.result?'Начать заново':'Начать бой',l+480,y+445,19,setup.creative?GOLD:CYAN,'center','Russo');
+  // Стартовые ресурсы (кристаллы шаг 100, янтарь шаг 50)
+  const stepStart=(idx,d)=>{setup.startRes[idx]=clamp((setup.startRes[idx]??DEFAULT_START[idx])+d,idx?0:100,20000);lastView='';};
+  const stRowY=y+410;
+  for(let i=0;i<2;i++){
+    const ox=l+18+i*351,col=i?GOLD:CYAN,step=i?50:100;
+    plate(ox,stRowY,339,44,'#081728','#36516a',6);
+    gem(i,ox+20,stRowY+22,.92);
+    label(i?'Старт. янтарь':'Старт. кристаллы',ox+38,stRowY+22,14.5,DIM,'left','Exo',134);
+    btn('stDec'+i,ox+174,stRowY+4,38,36,()=>stepStart(i,-step),'',true);
+    label('−',ox+193,stRowY+22,20,col,'center','Russo');
+    label(String(setup.startRes[i]),ox+254,stRowY+22,17,col,'center','Russo',76);
+    btn('stInc'+i,ox+295,stRowY+4,38,36,()=>stepStart(i,step),'',true);
+    label('+',ox+314,stRowY+22,20,col,'center','Russo');
+  }
+  btn('back',l+18,y+468,221,54,()=>{modal=setup.back;lastView='';});
+  label('Назад',l+129,y+495,18,WHITE,'center');
+  btn('startSolo',l+251,y+468,457,54,()=>newGame(setup.level,[setup.race,setup.opponent],setup.area,Boolean(setup.creative),setup.ore,setup.startRes),setup.creative?GOLD:CYAN);
+  label(setup.creative?'Начать · Творческий режим':game.s.engaged&&!game.s.result?'Начать заново':'Начать бой',l+480,y+495,19,setup.creative?GOLD:CYAN,'center','Russo');
 }
 
 function openCreative(tab){

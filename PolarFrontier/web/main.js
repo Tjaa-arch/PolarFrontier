@@ -67,13 +67,14 @@ function openModal(which){
   if(which==='help')helpPage=0;
   if(which==='level'){
     setup={race:game.s.races[0],opponent:game.s.races[1],level:game.s.level,area:game.s.area,
-      ore:(game.s.oreCaps||DEFAULT_ORE).slice(),creative:Boolean(game.s.creative),back:previous};
+      ore:(game.s.oreCaps||DEFAULT_ORE).slice(),startRes:(game.s.startRes||DEFAULT_START).slice(),
+      creative:Boolean(game.s.creative),back:previous};
   }
   clearMode();banner=null;lastView='';save();
 }
 function closeModal(){modal='';creativePad=null;lastView='';lastTick=performance.now();carry=0;}
-function newGame(lvl,races=game.s.races,fieldArea=game.s.area,creative=false,oreCaps=game.s.oreCaps||DEFAULT_ORE){
-  game=new Match(lvl,null,0,races,fieldArea,creative,null,oreCaps);lan.target=-1;
+function newGame(lvl,races=game.s.races,fieldArea=game.s.area,creative=false,oreCaps=game.s.oreCaps||DEFAULT_ORE,startRes=game.s.startRes||DEFAULT_START){
+  game=new Match(lvl,null,0,races,fieldArea,creative,null,oreCaps,startRes);lan.target=-1;
   cameraStart(); speed=1;
   banner=null;transition=0;
   closeModal();
@@ -418,9 +419,14 @@ function nextFrame(now){
       if(lan.playing&&me!==0){
         lan.animate(dt);
       }else{
-        carry+=dt*speed;
-        while(carry>=STEP){game.step();carry-=STEP;}
-        if(lan.playing&&!transition&&(elapsed-lan.lastSync>=.12||game.s.result))lan.broadcast();
+        if(lan.playing&&game.s.paused){
+          carry=0;
+          if(elapsed-lan.lastSync>=.5)lan.broadcast();
+        }else{
+          carry+=dt*speed;
+          while(carry>=STEP){game.step();carry-=STEP;}
+          if(lan.playing&&!transition&&(elapsed-lan.lastSync>=.12||game.s.result))lan.broadcast();
+        }
       }
       for(const f of game.effects)if(!f.processed){
         f.processed=true;

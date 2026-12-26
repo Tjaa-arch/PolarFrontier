@@ -31,7 +31,7 @@ const RACES=[
 const NOVA_DELAY=3, NOVA_RELOAD=60, NOVA_RADIUS=130, NOVA_DAMAGE=900, NOVA_BLAST=320, NOVA_COST=[150,50], PULSE_RADIUS=210, FIELD_RADIUS=142;
 const RADAR_RADIUS=300, RADAR_DRAIN=5, CANNON_RANGE=240, CANNON_DELAY=3, CANNON_DAMAGE=600;
 const CONVERT_TIME=4, DISMANTLE_TIME=15, DISMANTLE_TICK=.5, DISMANTLE_RANGE=95, DISMANTLE_DMG=24;
-const DEFAULT_ORE=[4000,2000], CAPTURE_KINDS=['drone','scout','tank'];
+const DEFAULT_ORE=[4000,2000], DEFAULT_START=[380,95], CAPTURE_KINDS=['drone','scout','tank'];
 const LAB_TECHS=[
   [
     {key:'convert',   name:'Переделка',  cost:[100,35], time:16, desc:'Дрон переделывает цель 4 с (дроны и база)'},
@@ -438,10 +438,16 @@ function baseAbilityCD(kind,race=0){
 }
 const STEP=1/25;
 class Match {
-  constructor(level=1, data, players=0, races=[],fieldArea=1,creative=false,botLevels=null,oreCaps=DEFAULT_ORE){
+  constructor(level=1, data, players=0, races=[],fieldArea=1,creative=false,botLevels=null,oreCaps=DEFAULT_ORE,startRes=null){
     configureMap(data?data.players:players,data?data.area:fieldArea);
-    this.s=data||{time:0, level, bodies:[], stock:[[creative?5000:380,creative?1500:95],[[170,55],[380,95],[460,125],[570,165]][level].slice()], id:0, kills:[0,0], result:null,
-      players,winner:-1,removed:[],wave:0, raid:[68,46,30,26][level], ai:3, alert:0, engaged:false};
+    const baseC=Array.isArray(startRes)&&Number.isFinite(Number(startRes[0]))?clamp(Math.round(Number(startRes[0])),0,99999):(creative?5000:DEFAULT_START[0]);
+    const baseA=Array.isArray(startRes)&&Number.isFinite(Number(startRes[1]))?clamp(Math.round(Number(startRes[1])),0,99999):(creative?1500:DEFAULT_START[1]);
+    const botStock=lv=>[Math.round(baseC*[.45,1,1.21,1.5][lv]),Math.round(baseA*[.58,1,1.32,1.74][lv])];
+    this.s=data||{time:0, level, bodies:[], stock:[[baseC,baseA],botStock(level)], id:0, kills:[0,0], result:null,
+      players,winner:-1,removed:[],wave:0, raid:[68,46,30,26][level], ai:3, alert:0, engaged:false, paused:false, pausedBy:-1};
+    if(!Array.isArray(this.s.startRes)||this.s.startRes.length!==2)this.s.startRes=[baseC,baseA];
+    if(typeof this.s.paused!=='boolean')this.s.paused=false;
+    if(!Number.isInteger(this.s.pausedBy))this.s.pausedBy=-1;
     if(!players&&(creative||this.s.creative)){
       const c=this.s.creative;
       this.s.creative=typeof c==='object'&&c?{...makeCreative(),...c,
@@ -490,7 +496,7 @@ class Match {
         }
         this.s.stock=Array.from({length:players},(_,ti)=>{
           const bl=this.s.bots[ti];
-          return bl!==undefined?[[170,55],[380,95],[460,125],[570,165]][bl].slice():[380,95];
+          return bl!==undefined?botStock(bl):[baseC,baseA];
         });
         this.s.kills=Array(players).fill(0);
         this.s.engaged=true;

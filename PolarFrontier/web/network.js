@@ -22,6 +22,7 @@ function assault(){send(view(),'advance',objective());}
 // No client-supplied team, price, damage, production time or resource totals are accepted.
 function applyOrder(t,o){
   const err='Приказ недоступен';
+  if(game.s.paused)return 'Игра на паузе';
   if(!o||game.s.result||!game.hq(t)||!Array.isArray(o.ids)||o.ids.length<1||o.ids.length>128)return err;
   const group=Array.from(new Set(o.ids)).map(id=>game.get(id)).filter(b=>b&&b.team===t&&!(b.fearUntil>game.s.time));
   const e=group[0],p=o.p;
@@ -77,7 +78,7 @@ function issue(cmd,group,values={}){
 
 const lan={
   active:false,playing:false,role:'',ip:'',error:'',slots:[],seats:[],backup:null,target:-1,
-  choice:0,area:1,ore:[4000,2000],races:{},peer:0,lastSync:0,received:0,latest:0,sequence:0,
+  choice:0,area:1,ore:[4000,2000],startRes:[380,95],races:{},peer:0,lastSync:0,received:0,latest:0,sequence:0,
   send(id,msg){bridge.send(id,JSON.stringify(msg));},
   screen(name){modal=name;lastView='';clearMode();banner=null;},
   makeSeats(hostRace=0){
@@ -96,6 +97,7 @@ const lan={
     save();
     this.previous=modal;this.choice=game.s.races[me];this.area=game.s.area;
     this.ore=(game.s.oreCaps||DEFAULT_ORE).slice();
+    this.startRes=(game.s.startRes||DEFAULT_START).slice();
     this.error='';this.screen('lan');
   },
   host(){
@@ -138,8 +140,23 @@ const lan={
     else this.screen('netMenu');
   },
   room(){
-    this.send(-1,{op:'room',seats:this.seats,area:this.area,ore:this.ore});
+    this.send(-1,{op:'room',seats:this.seats,area:this.area,ore:this.ore,startRes:this.startRes});
     lastView='';
+  },
+  togglePause(){
+    if(!this.playing||game.s.result)return;
+    const next=!game.s.paused;
+    if(this.role==='host'){
+      game.s.paused=next;
+      game.s.pausedBy=next?0:-1;
+      const msg=next?'Игра на паузе · '+TEAM[0]:'Игра продолжена';
+      toast(msg,next?GOLD:LIME);
+      for(let t=1;t<this.slots.length;t++)if(this.slots[t]>0)this.send(this.slots[t],{op:'note',text:msg,sound:'ok'});
+      this.broadcast();
+      lastView='';
+    }else{
+      this.send(0,{op:'pause',on:next});
+    }
   },
   ready(){
     const list=this.activeSeats();
@@ -154,7 +171,7 @@ const lan={
     const botLevels={};
     list.forEach((s,ti)=>{if(s.type==='bot')botLevels[ti]=s.level;});
     bridge.lock();
-    this.begin(0,new Match(1,null,list.length,races,this.area,false,botLevels,this.ore));
+    this.begin(0,new Match(1,null,list.length,races,this.area,false,botLevels,this.ore,this.startRes));
     this.broadcast();
   },
   begin(t,match){
@@ -233,6 +250,10 @@ const lan={
     }
   },
   animate(dt){
+    if(game.s.paused){
+      if(!game.s.result&&elapsed-this.received>18)this.leave('Ведущий не отвечает');
+      return;
+    }
     const alpha=Math.min(1,dt/Math.max(.001,.125-(elapsed-this.received)+dt));
     for(const b of game.all)if(b.endX!==undefined){
       b.x+=(b.endX-b.x)*alpha;b.y+=(b.endY-b.y)*alpha;
@@ -288,6 +309,16 @@ const lan={
         return;
       }
       const t=this.slots.indexOf(ev.id);
+      if(this.playing&&t>0&&m.op==='pause'&&typeof m.on==='boolean'&&!game.s.result){
+        game.s.paused=m.on;
+        game.s.pausedBy=m.on?t:-1;
+        const msg=m.on?'Игра на паузе · '+TEAM[t]:'Игра продолжена · '+TEAM[t];
+        toast(msg,m.on?GOLD:LIME);
+        for(let i=1;i<this.slots.length;i++)if(this.slots[i]>0)this.send(this.slots[i],{op:'note',text:msg,sound:'ok'});
+        this.broadcast();
+        lastView='';
+        return;
+      }
       if(this.playing&&t>0&&m.op==='order'){
         const reason=applyOrder(t,m.order);
         if(reason)this.send(ev.id,{op:'note',text:reason,sound:'error'});
@@ -302,6 +333,7 @@ const lan={
       });
       this.area=validArea(m.area)?m.area:1;
       if(Array.isArray(m.ore)&&m.ore.length===2)this.ore=[clamp(Math.round(Number(m.ore[0])||4000),1000,50000),clamp(Math.round(Number(m.ore[1])||2000),1000,50000)];
+      if(Array.isArray(m.startRes)&&m.startRes.length===2)this.startRes=[clamp(Math.round(Number(m.startRes[0])||380),0,99999),clamp(Math.round(Number(m.startRes[1])||95),0,99999)];
       lastView='';
     }else if(m.op==='state')this.snapshot(m);
     else if(m.op==='full')this.leave('В комнате нет мест или бой уже начался');
@@ -327,7 +359,7 @@ function lanKey(key){
 }
 function networkMenu(){
   const isLobby=modal==='lobby';
-  const w=isLobby?724:588,h=isLobby?452:424;
+  const w=isLobby?724:588,h=isLobby?496:424;
   const x=sw/2,t=sh/2-h/2,l=x-w/2;
   if(!panelTx){
     hits=[];zone('shade',0,0,sw,sh,null);
@@ -460,36 +492,54 @@ function networkMenu(){
       }
     }
     if(host){
-      button('lanArea','Карта · '+mapTitle(lan.area)+' ›',-168,352,250,44,()=>{
+      button('lanArea','Карта · '+mapTitle(lan.area)+' ›',-168,350,250,42,()=>{
         lan.area=nextArea(lan.area);lan.room();
       },CYAN);
       const stepOre=(idx,d)=>{lan.ore[idx]=clamp((lan.ore[idx]||DEFAULT_ORE[idx])+d,1000,50000);lan.room();};
-      btn('lanOreC-',x-34,t+330,34,44,()=>stepOre(0,-1000),'',true);label('−',x-17,t+352,20,CYAN,'center','Russo');
-      plate(x+2,t+330,92,44,'#071525','#395c78',6);
-      gem(0,x+18,t+352,.78);label(String(lan.ore[0]),x+31,t+352,14.5,CYAN,'left','Russo',58);
-      btn('lanOreC+',x+96,t+330,34,44,()=>stepOre(0,1000),'',true);label('+',x+113,t+352,20,CYAN,'center','Russo');
+      btn('lanOreC-',x-34,t+329,34,42,()=>stepOre(0,-1000),'',true);label('−',x-17,t+350,20,CYAN,'center','Russo');
+      plate(x+2,t+329,92,42,'#071525','#395c78',6);
+      gem(0,x+18,t+350,.76);label(String(lan.ore[0]),x+31,t+350,14.5,CYAN,'left','Russo',58);
+      btn('lanOreC+',x+96,t+329,34,42,()=>stepOre(0,1000),'',true);label('+',x+113,t+350,20,CYAN,'center','Russo');
 
-      btn('lanOreA-',x+140,t+330,34,44,()=>stepOre(1,-1000),'',true);label('−',x+157,t+352,20,GOLD,'center','Russo');
-      plate(x+176,t+330,92,44,'#071525','#5c4a26',6);
-      gem(1,x+192,t+352,.78);label(String(lan.ore[1]),x+205,t+352,14.5,GOLD,'left','Russo',58);
-      btn('lanOreA+',x+270,t+330,34,44,()=>stepOre(1,1000),'',true);label('+',x+287,t+352,20,GOLD,'center','Russo');
-    }else text('Карта: '+mapTitle(lan.area)+'  •  Залежи: '+lan.ore[0]+' / '+lan.ore[1]+'  •  Ждём старта',352,15.5,DIM);
+      btn('lanOreA-',x+140,t+329,34,42,()=>stepOre(1,-1000),'',true);label('−',x+157,t+350,20,GOLD,'center','Russo');
+      plate(x+176,t+329,92,42,'#071525','#5c4a26',6);
+      gem(1,x+192,t+350,.76);label(String(lan.ore[1]),x+205,t+350,14.5,GOLD,'left','Russo',58);
+      btn('lanOreA+',x+270,t+329,34,42,()=>stepOre(1,1000),'',true);label('+',x+287,t+350,20,GOLD,'center','Russo');
+
+      // Row 2: Starting resources
+      const stepStart=(idx,d)=>{lan.startRes[idx]=clamp((lan.startRes[idx]??DEFAULT_START[idx])+d,idx?0:100,20000);lan.room();};
+      plate(l+18,t+378,w-36,42,'#071525','#324d66',6);
+      label('Старт. ресурсы:',l+32,t+399,14.5,DIM,'left','Exo',130);
+      btn('lanStC-',l+168,t+381,34,36,()=>stepStart(0,-100),'',true);label('−',l+185,t+399,19,CYAN,'center','Russo');
+      gem(0,l+216,t+399,.76);label(String(lan.startRes[0]),l+230,t+399,15.5,CYAN,'left','Russo',66);
+      btn('lanStC+',l+302,t+381,34,36,()=>stepStart(0,100),'',true);label('+',l+319,t+399,19,CYAN,'center','Russo');
+
+      btn('lanStA-',l+414,t+381,34,36,()=>stepStart(1,-50),'',true);label('−',l+431,t+399,19,GOLD,'center','Russo');
+      gem(1,l+462,t+399,.76);label(String(lan.startRes[1]),l+476,t+399,15.5,GOLD,'left','Russo',66);
+      btn('lanStA+',l+548,t+381,34,36,()=>stepStart(1,50),'',true);label('+',l+565,t+399,19,GOLD,'center','Russo');
+    }else{
+      text('Карта: '+mapTitle(lan.area)+'  •  Залежи: '+lan.ore[0]+' / '+lan.ore[1],352,15.5,DIM);
+      text('Старт. ресурсы: '+lan.startRes[0]+' крист. / '+lan.startRes[1]+' янтаря  •  Ждём старта',394,15,CYAN);
+    }
     if(lan.ready()){
       const word=count===1?'участник':count<5?'участника':'участников';
-      button('netBack','Закрыть',-192,412,196,52,back);
-      button('startLan','Начать бой  •  '+count+' '+word,98,412,364,52,()=>lan.start(),CYAN);
-    }else button('netBack',host?'Закрыть комнату':'Выйти',0,412,266,52,back);
+      button('netBack','Закрыть',-192,456,196,52,back);
+      button('startLan','Начать бой  •  '+count+' '+word,98,456,364,52,()=>lan.start(),CYAN);
+    }else button('netBack',host?'Закрыть комнату':'Выйти',0,456,266,52,back);
   }else if(modal==='netMenu'){
     const botEntries=game.s.bots?Object.entries(game.s.bots):[];
     text(TEAM[me]+'   /   '+(me===0?'Ведущий':'Игрок '+(me+1))+'   /   '+timer(game.s.time),84,20,PAINT[me],'Russo');
-    if(botEntries.length){
+    if(game.s.paused){
+      text('⏸ ИГРА НА ПАУЗЕ'+(game.s.pausedBy>=0?' · '+TEAM[game.s.pausedBy]:''),120,17,GOLD,'Russo');
+    }else if(botEntries.length){
       const botSummary=botEntries.map(([ti,lv])=>TEAM[Number(ti)]+' ('+LEVELS[Number(lv)]+' '+(Number(lv)+1)+')').join(', ');
       text('Боты: '+botSummary,120,15.5,GOLD);
     }else{
-      text('Бой продолжается, пока открыто меню.',120,17,GOLD);
+      text('Можно поставить сетевой бой на паузу для всех игроков.',120,16,DIM);
     }
     text(game.race(me).name+'   /   '+game.race(me).ability,154,16,DIM);
-    button('resume','Продолжить',0,215,350,55,closeModal,CYAN);
+    button('netPause',game.s.paused?'Снять паузу':'Поставить на паузу',-91,215,168,55,()=>lan.togglePause(),game.s.paused?LIME:GOLD);
+    button('resume','Закрыть меню',91,215,168,55,closeModal,CYAN);
     button('sound',audio.on?'Звук вкл.':'Звук выкл.',-91,285,168,55,()=>{audio.on=!audio.on;audio.start();});
     button('shaders',shaders.label(),91,285,168,55,()=>{shaders.toggle();lastView='';},shaders.level>=2?CYAN:'');
     button('leave','Выйти из боя',0,355,350,55,()=>lan.screen('leave'));
