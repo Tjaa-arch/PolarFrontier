@@ -123,7 +123,18 @@ public final class PolarFrontierPC {
         final AtomicLong lastPing = new AtomicLong(System.currentTimeMillis());
         final boolean autoQuit = !noBrowser;
 
-        HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), httpPort), 32);
+        HttpServer server;
+        if (httpPort != 0) {
+            server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), httpPort), 32);
+        } else {
+            HttpServer bound;
+            try {
+                bound = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 34720), 32);
+            } catch (IOException busy) {
+                bound = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 32);
+            }
+            server = bound;
+        }
         server.setExecutor(Executors.newCachedThreadPool(r -> {
             Thread t = new Thread(r, "PolarPC-HTTP");
             t.setDaemon(true);

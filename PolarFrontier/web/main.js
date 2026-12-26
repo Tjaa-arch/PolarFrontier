@@ -6,7 +6,8 @@ const keysDown=new Set();
 function save(){
   if(!game||lan.playing)return;
   try{
-    localStorage.setItem(KEY,JSON.stringify({state:game.s,cam,selected,speed,sound:audio.on}));
+    localStorage.setItem(KEY,JSON.stringify({state:game.s,cam,selected,speed,sound:audio.on,musicVol:audio.musicVol,sfxVol:audio.sfxVol}));
+    audio.savePrefs();
     saved=true;
   }catch(e){saved=false;}
   lastSave=elapsed;
@@ -119,7 +120,11 @@ function restore(){
     if(data&&data.state&&data.state.bodies.length){
       game=new Match(1,data.state);
       Object.assign(cam,data.cam);constrain();
-      selected=data.selected; speed=data.speed; audio.on=data.sound;
+      selected=data.selected; speed=data.speed;
+      if(typeof data.sound==='boolean')audio.on=data.sound;
+      if(typeof data.musicVol==='number')audio.musicVol=Math.max(0,Math.min(1,data.musicVol));
+      if(typeof data.sfxVol==='number')audio.sfxVol=Math.max(0,Math.min(1,data.sfxVol));
+      audio.applyVolumes();
       if(game.s.result)modal=game.s.result;
       else if(game.s.engaged)modal='pause';
       return;
@@ -149,9 +154,12 @@ function background(){
   if(!ready)return;
   resetTouches();
   if(!modal&&!lan.playing)openModal(game.s.result||'pause'); else save();
+  audio.savePrefs();
   audio.pauseBg();
   if(audio.ctx&&audio.ctx.state==='running')audio.ctx.suspend().catch(()=>{});
 }
+window.addEventListener('beforeunload',()=>{audio.savePrefs();});
+window.addEventListener('pagehide',()=>{audio.savePrefs();});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ready)audio.resumeBg();});
 function inScreen(b){
   const p=screenPos(b);return p.x>=safe.l&&p.y>52&&p.x<sw-safe.r&&p.y<sh-100;
