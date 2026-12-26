@@ -167,10 +167,10 @@ const lan={
     this.active=false;this.playing=false;this.role='';this.ip='';this.slots=[];this.seats=[];this.target=-1;
     if(this.backup){
       const b=this.backup;
-      me=0;configureMap(b.game.s.players||2,b.game.s.area,b.game.s.spawnSeed||0);game=b.game;syncBasePos(game.s.spawns);selected=b.selected;speed=b.speed;
+      me=0;configureMap(b.game.s.players||2,b.game.s.area,b.game.s.spawnSeed||0,b.game.s.oreSeed||0);game=b.game;syncBasePos(game.s.spawns);selected=b.selected;speed=b.speed;
       Object.assign(cam,b.cam);constrain();this.backup=null;
     }else if(game?.s){
-      configureMap(game.s.players||2,game.s.area,game.s.spawnSeed||0);syncBasePos(game.s.spawns);
+      configureMap(game.s.players||2,game.s.area,game.s.spawnSeed||0,game.s.oreSeed||0);syncBasePos(game.s.spawns);
     }
     transition=0;carry=0;resetTouches();lastTick=performance.now();
     this.error=reason;
@@ -224,10 +224,11 @@ const lan={
     const allies=list.map((s,i)=>Number.isInteger(s.ally)&&s.ally>=0&&s.ally<4?s.ally:i);
     const spawns=list.map((s,i)=>Number.isInteger(s.pos)&&s.pos>=0&&s.pos<list.length?s.pos:i);
     const spawnSeed=this.randomBases?(((Date.now()^Math.floor(Math.random()*0x7fffffff))>>>0)||1):0;
+    const oreSeed=(((Date.now()^Math.floor(Math.random()*0x7fffffff)^0x5A5A5A5A)>>>0)||1);
     const botLevels={};
     list.forEach((s,ti)=>{if(s.type==='bot')botLevels[ti]=s.level;});
     bridge.lock();
-    this.begin(0,new Match(1,null,list.length,races,this.area,false,botLevels,this.ore,this.startRes,allies,spawns,spawnSeed));
+    this.begin(0,new Match(1,null,list.length,races,this.area,false,botLevels,this.ore,this.startRes,allies,spawns,spawnSeed,oreSeed));
     this.broadcast();
   },
   begin(t,match){
@@ -272,7 +273,7 @@ const lan={
        pair.length===2&&pair.every(Number.isFinite))||!Array.isArray(s.kills)||!Number.isFinite(s.time)||
        !Number.isInteger(s.winner)||s.winner< -1||s.winner>=s.players)throw Error('room');
     if(this.playing&&(m.n<=this.latest||game.s.result))return;
-    const maxMines=depositCount(s.players,s.area,s.spawnSeed||0);
+    const maxMines=depositCount(s.players,s.area,s.spawnSeed||0,s.oreSeed||0);
     if(!s.bodies.every(b=>b&&Number.isInteger(b.team)&&b.team>=0&&b.team<s.players&&
        validRace(b.race)&&!(b.race===0&&b.kind==='escort')&&
        Object.prototype.hasOwnProperty.call(units,b.kind)&&Number.isFinite(b.x)&&Number.isFinite(b.y)&&

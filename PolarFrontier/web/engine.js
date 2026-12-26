@@ -91,7 +91,7 @@ function makeBonuses(){
   const spots=mapSize===3?[[383,502],[1217,502],[630,370],[970,370],[800,731],[800,305],[641,620],[959,620]]:
     mapSize===4?[[416,478],[1184,482],[521,688],[1079,272],[715,349],[885,611],[695,555],[905,405]]:
     [[416,478],[1184,482],[521,688],[1079,272],[715,349],[885,611],[661,192],[939,768]];
-  if(area===1)return spots.map(([x,y],i)=>({x,y,kind:Object.keys(buffs)[i>>1],readyAt:0}));
+  if(area===1&&!extraBonuses.length)return spots.map(([x,y],i)=>({x,y,kind:Object.keys(buffs)[i>>1],readyAt:0}));
   return extraBonuses.map(b=>({...b,readyAt:0}));
 }
 const validRace=n=>Number.isInteger(n)&&n>=0&&n<RACES.length;
@@ -279,7 +279,7 @@ const catalog=(k,race)=>k==='hq'?['drone']:k==='factory'?
   ['scout','tank','wing','spy','cruiser','healer']:k==='cruiser'&&race===1?['escort']:[];
 const tripleRocks=[[800,554,98,65],[516,411,76,59],[1084,411,76,59],[800,860,100,64],
   [232,292,123,70],[1368,292,123,70],[111,520,68,57],[1489,520,68,57],[505,98,65,74],[1095,98,65,74]];
-let mapSize=0, mapSeed=0, me=0;
+let mapSize=0, mapSeed=0, mapOreSeed=0, me=0;
 function spawnLabel(count,spot){
   const n=count===4?4:count===3?3:2;
   if(n===2)return spot===1?'↗ СВ':'↙ ЮЗ';
@@ -327,16 +327,17 @@ function basePoint(t,x,y,spot=spawnOf(t)){
 }
 const deposits3=[[500,633,1],[1100,633,1],[800,419,1],[650,518,0],[950,518,0],
   [777,680,0],[815,698,0],[280,421,0],[1320,421,0],[600,220,0],[1000,220,0]];
-function depositCount(n,a,seed=0){
-  configureMap(n,a,seed);
+function depositCount(n,a,seed=0,oSeed=0){
+  configureMap(n,a,seed,oSeed);
   return ore.length;
 }
-function configureMap(n,scale=1,seed=0){
+function configureMap(n,scale=1,seed=0,oSeed=0){
   const size=n===4?4:n===3?3:2;
   if(!validArea(scale))scale=1;
   const normSeed=Number.isInteger(seed)&&seed>0?(seed>>>0):0;
-  if(size===mapSize&&scale===area&&normSeed===mapSeed)return;
-  mapSize=size;area=scale;mapSeed=normSeed;
+  const normOre=Number.isInteger(oSeed)&&oSeed>0?(oSeed>>>0):0;
+  if(size===mapSize&&scale===area&&normSeed===mapSeed&&normOre===mapOreSeed)return;
+  mapSize=size;area=scale;mapSeed=normSeed;mapOreSeed=normOre;
   W=MAPS[area].w;H=MAPS[area].h; NX=W/CELL;NY=H/CELL;
   points=Array.from({length:NX*NY},(_,i)=>center(i));
   const trio=size===3, quad=size===4;
@@ -443,26 +444,70 @@ function configureMap(n,scale=1,seed=0){
   // Preserve the previous index order for saved gathering orders.
   const addOre=(p,type)=>ore.push({...p,type,i:ore.length});
   defaultBasePos=defaultRaw;
-  if(normSeed>0){
-    // Для случайных баз сначала добавляем ровно по 4 стартовых залежи на каждую базу (0..3, 4..7, ...).
-    for(let t=0;t<size;t++)for(const [x,y,type] of fields.slice(0,4))addOre(safeOre(rawBasePoint(t,x,y),rawBasePos[t]),type);
-    const neutralCount=area===1?10:area===2?16:area===4?24:40;
-    let st2=(normSeed^0x9E3779B9)>>>0;
+  if(normOre>0||normSeed>0){
+    // Несимметричное случайное размещение стартовых жил И ложных/нейтральных «базовых» кластеров (кристаллы + янтарь),
+    // чтобы по распределению ресурсов в тумане войны невозможно было угадать, где именно находятся базы врагов.
+    let st2=((normOre||normSeed)^0x9E3779B9)>>>0;
     const rnd2=()=>{st2=(st2+0x6D2B79F5)>>>0;let x=Math.imul(st2^(st2>>>15),st2|1);x^=x+Math.imul(x^(x>>>7),x|61);return ((x^(x>>>14))>>>0)/4294967296;};
-    for(let c=0;c<neutralCount;c++){
-      for(let tries=0;tries<80;tries++){
-        const p=point(Math.round(130+rnd2()*(W-260)),Math.round(120+rnd2()*(H-240)));
-        if(blocked(p.x,p.y,30)||lakeAt(p.x,p.y,36))continue;
-        if(rawBasePos.some(bp=>dist(bp,p)<210)||ore.some(q=>dist(q,p)<48))continue;
-        addOre(p,c%3===0?1:0);break;
+    const placeCluster=(centerP,types)=>{
+      const baseAng=rnd2()*TAU;
+      const nV=types.length;
+      for(let k=0;k<nV;k++){
+        const ang=baseAng+k*(TAU/nV)+(rnd2()-.5)*.95;
+        const rad=112+rnd2()*88;
+        const cand=point(Math.round(centerP.x+rad*Math.cos(ang)),Math.round(centerP.y+rad*YS*Math.sin(ang)));
+        addOre(safeOre(cand,centerP),types[k]);
+      }
+    };
+    // 1) Стартовые жилы у каждой реальной базы (индексы t*4 .. t*4+3 сохраняются для стартовых дронов),
+    //    но под случайными углами, радиусами и в перемешанном порядке!
+    for(let t=0;t<size;t++){
+      const bag=[0,0,0,1];
+      for(let k=3;k>0;k--){const j=Math.floor(rnd2()*(k+1));const tmp=bag[k];bag[k]=bag[j];bag[j]=tmp;}
+      placeCluster(rawBasePos[t],bag);
+    }
+    // 2) Ложные/нейтральные кластеры (3-4 жилы с янтарём и кристаллами такого же масштаба)
+    //    как в незанятых углах карты, так и на открытых полянах по всей карте.
+    const pocketCenters=[];
+    for(const dp of defaultRaw){
+      if(rawBasePos.every(bp=>dist(bp,dp)>290)&&!blocked(dp.x,dp.y,75)&&!lakeAt(dp.x,dp.y,85)){
+        const jitter=point(clamp(Math.round(dp.x+(rnd2()-.5)*110),155,W-155),clamp(Math.round(dp.y+(rnd2()-.5)*90),145,H-145));
+        if(!blocked(jitter.x,jitter.y,65)&&!lakeAt(jitter.x,jitter.y,75))pocketCenters.push(jitter);
+        else pocketCenters.push(dp);
       }
     }
-    const bonusCount=area===1?6:area===2?10:area===4?14:20;
-    for(let c=0;c<bonusCount;c++){
+    const targetPockets=area===1?5:area===2?8:area===4?12:20;
+    for(let c=0;c<targetPockets;c++){
+      for(let tries=0;tries<95;tries++){
+        const p=point(Math.round(165+rnd2()*(W-330)),Math.round(150+rnd2()*(H-300)));
+        if(blocked(p.x,p.y,68)||lakeAt(p.x,p.y,78))continue;
+        if(rawBasePos.some(bp=>dist(bp,p)<275)||pocketCenters.some(pc=>dist(pc,p)<245))continue;
+        pocketCenters.push(p);break;
+      }
+    }
+    for(let idx=0;idx<pocketCenters.length;idx++){
+      const fullFour=rnd2()<.65;
+      const bag=fullFour?[0,0,0,1]:(rnd2()<.75?[0,0,1]:[0,0,0]);
+      for(let k=bag.length-1;k>0;k--){const j=Math.floor(rnd2()*(k+1));const tmp=bag[k];bag[k]=bag[j];bag[j]=tmp;}
+      placeCluster(pocketCenters[idx],bag);
+    }
+    // 3) Одиночные и парные разбросанные жилы между кластерами для естественного рисунка карты.
+    const scatterCount=area===1?6:area===2?10:area===4?16:28;
+    for(let c=0;c<scatterCount;c++){
       for(let tries=0;tries<80;tries++){
+        const p=point(Math.round(120+rnd2()*(W-240)),Math.round(115+rnd2()*(H-230)));
+        if(blocked(p.x,p.y,28)||lakeAt(p.x,p.y,34))continue;
+        if(rawBasePos.some(bp=>dist(bp,p)<195)||ore.some(q=>dist(q,p)<54))continue;
+        addOre(p,rnd2()<.34?1:0);break;
+      }
+    }
+    // 4) Бонусные точки баффов с проверкой дистанции от всех жил.
+    const bonusCount=area===1?8:area===2?10:area===4?14:20;
+    for(let c=0;c<bonusCount;c++){
+      for(let tries=0;tries<85;tries++){
         const p=point(Math.round(150+rnd2()*(W-300)),Math.round(140+rnd2()*(H-280)));
         if(blocked(p.x,p.y,38)||lakeAt(p.x,p.y,45))continue;
-        if(rawBasePos.some(bp=>dist(bp,p)<220)||ore.some(q=>dist(q,p)<64)||extraBonuses.some(q=>dist(q,p)<180))continue;
+        if(rawBasePos.some(bp=>dist(bp,p)<210)||ore.some(q=>dist(q,p)<58)||extraBonuses.some(q=>dist(q,p)<165))continue;
         extraBonuses.push({...p,kind:Object.keys(buffs)[c%4]});break;
       }
     }
@@ -556,13 +601,14 @@ function baseAbilityCD(kind,race=0){
 }
 const STEP=1/25;
 class Match {
-  constructor(level=1, data, players=0, races=[],fieldArea=1,creative=false,botLevels=null,oreCaps=DEFAULT_ORE,startRes=null,allies=null,spawns=null,spawnSeed=0){
+  constructor(level=1, data, players=0, races=[],fieldArea=1,creative=false,botLevels=null,oreCaps=DEFAULT_ORE,startRes=null,allies=null,spawns=null,spawnSeed=0,oreSeed=0){
     const seedVal=data?(Number.isInteger(data.spawnSeed)&&data.spawnSeed>0?data.spawnSeed:0):(Number.isInteger(spawnSeed)&&spawnSeed>0?spawnSeed:0);
-    configureMap(data?data.players:players,data?data.area:fieldArea,seedVal);
+    const oreSeedVal=data?(Number.isInteger(data.oreSeed)&&data.oreSeed>0?data.oreSeed:0):(Number.isInteger(oreSeed)&&oreSeed>0?oreSeed:0);
+    configureMap(data?data.players:players,data?data.area:fieldArea,seedVal,oreSeedVal);
     const baseC=Array.isArray(startRes)&&Number.isFinite(Number(startRes[0]))?clamp(Math.round(Number(startRes[0])),0,99999):(creative?5000:DEFAULT_START[0]);
     const baseA=Array.isArray(startRes)&&Number.isFinite(Number(startRes[1]))?clamp(Math.round(Number(startRes[1])),0,99999):(creative?1500:DEFAULT_START[1]);
-    const botStock=lv=>[Math.round(baseC*[.45,1,1.21,1.5][lv]),Math.round(baseA*[.58,1,1.32,1.74][lv])];
-    this.s=data||{time:0, level, bodies:[], stock:[[baseC,baseA],botStock(level)], id:0, kills:[0,0], result:null,
+    // Честная экономика: боты любого уровня сложности стартуют ровно с теми же ресурсами, что и игрок (без ресурсов из воздуха).
+    this.s=data||{time:0, level, bodies:[], stock:[[baseC,baseA],[baseC,baseA]], id:0, kills:[0,0], result:null,
       players,winner:-1,removed:[],wave:0, raid:[68,46,30,26][level], ai:3, alert:0, engaged:false, paused:false, pausedBy:-1};
     if(!Array.isArray(this.s.startRes)||this.s.startRes.length!==2)this.s.startRes=[baseC,baseA];
     if(typeof this.s.paused!=='boolean')this.s.paused=false;
@@ -577,6 +623,7 @@ class Match {
     }
     this.s.area=area;
     this.s.spawnSeed=seedVal;
+    this.s.oreSeed=oreSeedVal;
     if(!this.s.foundBases||typeof this.s.foundBases!=='object')this.s.foundBases={};
     const capC=clamp(Math.round((Number(oreCaps?.[0])||DEFAULT_ORE[0])/1000)*1000,1000,50000);
     const capA=clamp(Math.round((Number(oreCaps?.[1])||DEFAULT_ORE[1])/1000)*1000,1000,50000);
@@ -623,10 +670,7 @@ class Match {
             if(Number.isInteger(ti)&&ti>=1&&ti<players&&Number.isInteger(lv)&&lv>=0&&lv<LEVELS.length)this.s.bots[ti]=lv;
           }
         }
-        this.s.stock=Array.from({length:players},(_,ti)=>{
-          const bl=this.s.bots[ti];
-          return bl!==undefined?botStock(bl):[baseC,baseA];
-        });
+        this.s.stock=Array.from({length:players},()=>[baseC,baseA]);
         this.s.kills=Array(players).fill(0);
         this.s.engaged=true;
         this.s.alarms=Array(players).fill(0);
@@ -651,15 +695,14 @@ class Match {
           }
           return this.spawn(k,team,p,d);
         };
-        const botLv=players?this.s.bots?.[team]:(team?level:undefined);
         make('hq',280,690); make('factory',393,643);
-        make('tower',352,575); if(botLv!==undefined&&botLv>=2)make('tower',456,710);
+        make('tower',352,575);
         make('relay',273,773);
         make('scout',449,693); make('scout',480,710);
         make('tank',411,735); make('wing',487,630);
         [[202,647],[210,617],[192,690],[224,736]].forEach(([x,y],i)=>{
           const d=make('drone',x,y,i===3?3:4);
-          this.gather(d,i+sp*(seedVal>0||mapSize>=3?4:fields.length));
+          this.gather(d,i+sp*(oreSeedVal>0||seedVal>0||mapSize>=3?4:fields.length));
         });
       }
     }
@@ -1983,6 +2026,8 @@ class Match {
   }
   cannon(e,target){
     if(!isTitan(e)||e.hp<=0||e.fearUntil>this.s.time)return 'Нужен «Титан»';
+    const lockErr=this.skillLockError(e.team,'cannon',0);
+    if(lockErr)return lockErr;
     if(e.charge||e.jammedUntil>this.s.time)return 'Орудие занято или заглушено';
     if(e.radar)return 'Сначала выключите радар';
     const zeroCD=this.isCreative(e.team)&&this.abilityCD(e,25,25)<=.05;
@@ -2282,6 +2327,16 @@ class Match {
       if(ga>0){acc[1]-=ga;this.s.stock[e.team][1]+=ga;if(!e.team||this.s.players)this.emit('income',point(enemy.x+14,enemy.y-10),{team:e.team,res:1,amount:ga},.72);}
     }
     if(!isBuilding(enemy)&&e.race===2&&e.kind==='scout')enemy.slowUntil=this.s.time+3;
+    if(!this.allied(e.team,enemy.team)&&(isBuilding(enemy)||enemy.kind==='drone')){
+      if(this.s.players&&this.s.bots?.[enemy.team]!==undefined){
+        const map=this.s.botsBrain||(this.s.botsBrain={});
+        const br=map[enemy.team]||(map[enemy.team]={cycle:0,march:[],tacticsAt:0,ai:3,raid:35,wave:0});
+        br.lastHitBy={team:e.team,at:this.s.time};
+      }else if(!this.s.players&&enemy.team===1){
+        const br=this.s.bot||(this.s.bot={cycle:0,march:[]});
+        br.lastHitBy={team:e.team,at:this.s.time};
+      }
+    }
     if(this.s.players&&isBuilding(enemy)&&this.s.time>this.s.alarms[enemy.team]){
       this.notify('База под огнём!','alarm',enemy.team);
       this.s.alarms[enemy.team]=this.s.time+9;
@@ -2444,6 +2499,95 @@ class Match {
       }
     }
   }
+  // Оценивает все вражеские штабы и выбирает, на кого боту сейчас выгоднее направить удар.
+  pickBotTarget(bt,l,home,army,enemyHQs,brain){
+    if(enemyHQs.length<=1)return enemyHQs[0]||null;
+    const t=this.s.time;
+    const keep=brain.focusHQ&&this.get(brain.focusHQ);
+    if(keep&&keep.hp>0&&keep.kind==='hq'&&!this.allied(keep.team,bt)&&t<(brain.retargetAt||0))return keep;
+    const weights={cruiser:4.5,healer:2.5,tank:2.1,wing:1.5,spy:1.3,scout:1,tower:2.2};
+    let best=enemyHQs[0],bestScore=Infinity;
+    for(const hq of enemyHQs){
+      const et=hq.team;
+      const d=dist(home,hq);
+      let localDef=0,totalArmy=0,drones=0,hasNova=false,teamBases=0;
+      for(const u of this.all){
+        if(u.hp<=0||u.illusion||u.team!==et)continue;
+        if(u.kind==='drone'){drones++;continue;}
+        if(u.kind==='hq'&&!u.build){teamBases++;continue;}
+        if(u.kind==='nova'&&!u.build){hasNova=true;continue;}
+        const w=weights[u.kind]||0;
+        if(!w)continue;
+        if(!isBuilding(u))totalArmy+=w;
+        if(dist(u,hq)<440)localDef+=w;
+      }
+      const missing=1-hq.hp/Math.max(1,this.maxHP(hq));
+      // Меньше score = выгоднее цель!
+      let score=d*.36 + localDef*(l>=2?44:26) + totalArmy*12;
+      // Добивание пробитого штаба — максимальный приоритет.
+      score-=missing*460;
+      // Враг с подорванной экономикой (мало дронов) — лёгкая добыча.
+      if(drones<=2)score-=(3-drones)*135;
+      // Опасный лидер (с Новой или второй базой) — приоритетная стратегическая цель на высоких уровнях.
+      if(l>=1&&hasNova)score-=240;
+      if(l>=1&&teamBases>1)score-=(teamBases-1)*115;
+      // Ответ на недавнюю агрессию против базы/дронов этого бота.
+      if(brain.lastHitBy&&brain.lastHitBy.team===et&&t-brain.lastHitBy.at<38)score-=170;
+      // Лёгкая инерция текущей цели, чтобы армия не металась каждые пару секунд без веской причины.
+      if(keep&&keep.id===hq.id)score-=85;
+      if(score<bestScore){bestScore=score;best=hq;}
+    }
+    brain.focusHQ=best.id;
+    brain.retargetAt=t+(l>=2?14:20);
+    return best;
+  }
+  // Ремонт и достройка зданий/тяжёлой техники Союза дронами бота (тратит реальные кристаллы, освобождает дрона при 100% ОЗ).
+  botUnionMaintenance(bt,own,workers,money,danger){
+    if(!workers.length||!money)return;
+    const t=this.s.time;
+    const unionDrones=workers.filter(d=>d.race===0&&d.hp>0&&!(d.fearUntil>t)&&!d.cast&&!d.converting);
+    if(!unionDrones.length)return;
+    // 1) Достройка прерванных зданий Союза, если строивший дрон погиб.
+    const unfinished=own.filter(b=>isBuilding(b)&&b.unionBuild&&b.build>0&&!unionDrones.some(d=>d.constructing===b.id));
+    for(const b of unfinished){
+      const freeD=unionDrones.find(d=>!d.constructing&&!d.repair&&(unionDrones.length>1||danger));
+      if(freeD)this.orderRepair(freeD,b,null);
+    }
+    // 2) Починка повреждённого штаба, ключевых зданий и тяжёлых машин рядом с базой (нужны реальные кристаллы >= 12).
+    if(money[0]<12)return;
+    const home=this.hq(bt);
+    const damaged=own.filter(q=>{
+      if(q.build||q.hp<=0||q.hp>=this.maxHP(q)-1)return false;
+      if(isBuilding(q))return true;
+      return (q.kind==='cruiser'||q.kind==='healer'||q.kind==='tank')&&home&&dist(q,home)<420;
+    });
+    if(!damaged.length)return;
+    const prio=q=>{
+      const ratio=q.hp/Math.max(1,this.maxHP(q));
+      const baseW=q.kind==='hq'?0:q.kind==='nova'?1:q.kind==='tower'?2:q.kind==='factory'?3:q.kind==='lab'?4:q.kind==='relay'?5:6;
+      return baseW*10+ratio*8;
+    };
+    damaged.sort((a,b)=>prio(a)-prio(b));
+    const topTarget=damaged[0];
+    const topHpRatio=topTarget.hp/Math.max(1,this.maxHP(topTarget));
+    const activeRepairers=unionDrones.filter(d=>d.repair);
+    // Оставляем хотя бы 1 дрона на добыче кристаллов, кроме критической ситуации когда штаб горит (<55% ОЗ) и кристаллы уже есть.
+    const maxRepairers=(topTarget.kind==='hq'&&topHpRatio<.55&&money[0]>=30)?Math.min(2,unionDrones.length):
+      Math.min(topTarget.kind==='hq'&&topHpRatio<.85?2:1,Math.max(0,unionDrones.length-1));
+    if(activeRepairers.length>=maxRepairers){
+      // Если штаб критически повреждён, перенаправляем ремонтника с второстепенного объекта на штаб.
+      if(topTarget.kind==='hq'&&topHpRatio<.7&&!activeRepairers.some(d=>d.repair===topTarget.id)){
+        this.orderRepair(activeRepairers[0],topTarget,null);
+      }
+      return;
+    }
+    const candidates=unionDrones.filter(d=>!d.repair&&!d.constructing)
+      .sort((a,b)=>dist(a,topTarget)-dist(b,topTarget));
+    const need=maxRepairers-activeRepairers.length;
+    for(let i=0;i<Math.min(need,candidates.length);i++){
+      this.orderRepair(candidates[i],topTarget,null);
+    }
+  }
   botEconomy(bt,l,brain,own,army,danger){
     const s=this.s,t=s.time,money=s.stock[bt];
     const bases=this.bases(bt),home=bases[0],workers=own.filter(e=>e.kind==='drone');
@@ -2451,29 +2595,59 @@ class Match {
     const count=k=>own.filter(e=>e.kind===k).length;
     const factories=own.filter(e=>e.kind==='factory');
     const {used,cap}=this.supply(bt);
-    const spendable=()=>money[0]>=(danger?240:130);
-    const placing=(k,spots)=>this.botBuild(bt,k,spots,home);
-    if(!factories.length)placing('factory',[[393,643],[375,820],[220,550],[456,520],[520,644]]);
+    // 1) Обслуживание/ремонт зданий Союза дронами бота.
+    this.botUnionMaintenance(bt,own,workers,money,danger);
+    // 2) Распределение свободных дронов: поддерживаем и добычу кристаллов, и добычу янтаря.
     for(const d of workers){
       if(d.repair||d.goal||d.order==='gather'||d.cast||d.constructing||d.converting)continue;
-      const nearest=ore.filter(o=>!o.type&&this.oreRemaining(o.i)>0).sort((a,b)=>dist(a,d)-dist(b,d))[0];
+      const amberMiners=workers.filter(u=>u!==d&&ore[u.mine]?.type===1).length;
+      const wantAmber=workers.length>=3&&amberMiners<Math.min(2,Math.floor((workers.length+1)/4));
+      const pool=ore.filter(o=>o.type===Number(wantAmber)&&this.oreRemaining(o.i)>0);
+      const fallback=pool.length?pool:ore.filter(o=>this.oreRemaining(o.i)>0);
+      const nearest=fallback.sort((a,b)=>dist(a,d)+workers.filter(w=>w.mine===a.i).length*42-(dist(b,d)+workers.filter(w=>w.mine===b.i).length*42))[0];
       if(nearest)this.gather(d,nearest.i);
     }
+    // 3) Дозаказ дронов ИДЁТ ПЕРВЫМ, чтобы при потере дронов бот восстанавливал экономику, а не сливал последние кристаллы.
+    const desiredDrones=[4,8,11,12][l]+2*(bases.length-1);
     for(const b of bases){
-      if(b.queue.length||workers.length+bases.filter(u=>u.queue.length).length>=[4,8,11,12][l]+2*(bases.length-1))continue;
+      if(b.queue.length||workers.length+bases.filter(u=>u.queue.length).length>=desiredDrones)continue;
       const amber=workers.filter(u=>ore[u.mine]?.type===1).length;
-      const needAmber=amber<Math.min(2,Math.floor((workers.length+1)/4));
+      const needAmber=workers.length>=2&&amber<Math.min(2,Math.floor((workers.length+1)/4));
       const cost=o=>dist(b,o)+workers.filter(d=>d.mine===o.i).length*48;
-      const node=ore.filter(o=>o.type===Number(needAmber)&&this.oreRemaining(o.i)>0&&dist(b,o)<230).sort((a,b2)=>cost(a)-cost(b2))[0];
+      let node=ore.filter(o=>o.type===Number(needAmber)&&this.oreRemaining(o.i)>0&&dist(b,o)<260).sort((a,b2)=>cost(a)-cost(b2))[0];
+      if(!node)node=ore.filter(o=>this.oreRemaining(o.i)>0&&dist(b,o)<320).sort((a,b2)=>cost(a)-cost(b2))[0];
       b.rally=node?{x:node.x,y:node.y,node:node.i}:null;
       this.produce(b,'drone');
+    }
+    // Если у бота выбили почти всех дронов — он резервирует кристаллы на новых рабочих (производство армии замедляется/встаёт!).
+    const queuedDrones=bases.reduce((acc,b)=>acc+b.queue.filter(k=>k==='drone').length,0);
+    const totalWorkers=workers.length+queuedDrones;
+    const droneReserve=totalWorkers<2?100:totalWorkers<4?50:0;
+    const spendable=()=>money[0]>=(danger?240:130)+droneReserve;
+    const placing=(k,spots)=>this.botBuild(bt,k,spots,home);
+    if(!factories.length&&money[0]>=stats('factory',s.races[bt]).cost[0]+(totalWorkers===0?50:0)){
+      placing('factory',[[393,643],[375,820],[220,550],[456,520],[520,644]]);
     }
     const towers=own.filter(e=>e.kind==='tower'&&dist(e,home)<340);
     if(l&&towers.length<[1,2,3,t<65?3:4][l]&&(!towers.length||spendable())){
       placing('tower',[[456,710],[478,552],[350,575],[537,665],[266,551],[405,505],[561,606]]);
     }
-    if(used+(l>=2?6:3)>cap&&cap<[32,40,56,64][l]&&!own.some(e=>e.kind==='relay'&&e.build)){
+    if(used+(l>=2?6:3)>cap&&cap<[32,40,56,64][l]&&!own.some(e=>e.kind==='relay'&&e.build)&&money[0]>=stats('relay',s.races[bt]).cost[0]+droneReserve){
       placing('relay',[[275,775],[370,765],[221,552],[310,852],[156,824],[422,853],[570,689],[120,760]]);
+    }
+    // Постройка расовой лаборатории (Лаборатория / Святилище / Эволютариум), чтобы бот честно открывал умения расы.
+    if(!count('lab')&&factories.length&&t>[92,44,34,26][l]&&(spendable()||(l>=2&&money[0]>=220&&money[1]>=55))){
+      placing('lab',[[235,555],[468,540],[330,835],[180,795],[510,695]]);
+    }
+    const labs=own.filter(e=>e.kind==='lab'&&!e.build&&!e.study);
+    if(labs.length&&money[0]>=120+droneReserve){
+      const race=s.races[bt];
+      const priority=race===0?['sk_fear','sk_cannon','sk_dismantle','sk_convert','sk_jam','sk_radar']:
+        race===1?['sk_siphon','sk_pulse','sk_field','sk_hypno','sk_illusion','sk_radar']:
+        ['sk_plunder','sk_blood','sk_infect','sk_burrow','sk_sense'];
+      const list=LAB_TECHS[race]||[];
+      const ordered=[...priority.map(k=>list.find(it=>it.key===k)).filter(Boolean),...list.filter(it=>!priority.includes(it.key))];
+      for(const lb of labs)for(const item of ordered)if(!this.labResearch(lb,item.key))break;
     }
     if(l&&factories.length<2&&t>[0,104,54,38][l]&&army.length>=5&&spendable()){
       placing('factory',[[379,836],[476,480],[195,839],[400,524],[536,650]]);
@@ -2489,29 +2663,29 @@ class Match {
       !factories.some(b=>b.queue.includes('cruiser'))&&cap-used>=8;
     if(readyForShip&&money[0]<stats('cruiser',s.races[bt]).cost[0])return;
     const limit=[6,12,19,24][l];
-    for(const f of factories){
-      if(f.build||f.queue.length||(army.length>=limit&&!readyForShip))continue;
-      let k=['tank','scout','tank','wing','tank','tank'][brain.cycle%6];
-      if(l&&army.length>=4){
-        if(!danger&&t>90&&count('cruiser')<Math.min(2,l)&&!factories.some(b=>b.queue.includes('cruiser'))&&!this.check(bt,'cruiser',f.race))k='cruiser';
-        else if(l>=2&&!count('spy')&&t>35)k='spy';
-        else if((f.race||l>=2)&&army.length>=7&&!count('healer'))k='healer';
+    // Заводы не могут тратить резерв кристаллов, отложенный на восстановление убитых дронов.
+    if(money[0]>droneReserve+(danger&&totalWorkers===0?0:25)){
+      for(const f of factories){
+        if(f.build||f.queue.length||(army.length>=limit&&!readyForShip))continue;
+        let k=['tank','scout','tank','wing','tank','tank'][brain.cycle%6];
+        if(l&&army.length>=4){
+          if(!danger&&t>90&&count('cruiser')<Math.min(2,l)&&!factories.some(b=>b.queue.includes('cruiser'))&&!this.check(bt,'cruiser',f.race))k='cruiser';
+          else if(l>=1&&!count('spy')&&t>42)k='spy';
+          else if(army.length>=6&&!count('healer'))k='healer';
+        }
+        const unitCost=stats(k,f.race).cost;
+        if(money[0]-unitCost[0]>=droneReserve&&!this.produce(f,k)){
+          brain.cycle++;
+        }else if((money[1]<30||l===0||danger&&army.length<4)&&money[0]-stats('scout',f.race).cost[0]>=droneReserve&&!this.produce(f,'scout')){
+          brain.cycle++;
+        }
       }
-      if(!this.produce(f,k)||((money[1]<30||l===0||danger&&army.length<4)&&!this.produce(f,'scout')))brain.cycle++;
     }
-    if(l&&army.length>=6&&t>=[Infinity,170,115,95][l]&&money[0]>=GUARD.cost[0]+125){
+    if(l&&army.length>=6&&t>=[Infinity,170,115,95][l]&&money[0]>=GUARD.cost[0]+125+droneReserve){
       const exposed=bases.find(b=>!b.guard&&!b.study);
       if(exposed)this.research(exposed,'guard');
     }
-    if(l&&!count('lab')&&factories.length&&t>38&&spendable()){
-      placing('lab',[[235,555],[468,540],[330,835],[180,795],[510,695]]);
-    }
-    const labs=own.filter(e=>e.kind==='lab'&&!e.build&&!e.study);
-    if(l&&labs.length&&spendable()){
-      const list=LAB_TECHS[s.races[bt]]||[];
-      for(const lb of labs)for(const item of list)if(!this.labResearch(lb,item.key))break;
-    }
-    if(l&&t>126&&!count('nova')&&!danger&&money[0]>=650)
+    if(l&&t>126&&!count('nova')&&!danger&&money[0]>=650+droneReserve)
       placing('nova',[[160,824],[230,854],[428,478],[385,829],[533,643]]);
     if(l&&t>[0,66,32,25][l]&&army.length>=5&&spendable()){
       const keys=['groundD','groundA','airD','airA','baseA'];
@@ -2523,40 +2697,77 @@ class Match {
     const t=this.s.time;
     const ranks={cruiser:9,healer:7,tank:6,spy:5,wing:4,scout:3,drone:2};
     const threats=seen.filter(isArmy).sort((a,b)=>ranks[b.kind]-ranks[a.kind]);
+    const enemyBuildings=seen.filter(b=>isBuilding(b)&&!this.allied(b.team,bt)&&b.hp>0);
+    // Оперативный вызов ремонтных дронов Союза при обстреле штаба/базы (не дожидаясь тика экономики).
+    const workers=own.filter(e=>e.kind==='drone');
+    if(workers.some(w=>w.race===0))this.botUnionMaintenance(bt,own,workers,this.s.stock[bt],threats[0]);
     for(const e of own){
       if(e.build||e.parent||e.fearUntil>t)continue;
+      // Механики поддержки трех рас (Робозилла Союза, Друид Люменов, Донор Хитар) — все требуют открытых в лаборатории умений!
       if(e.kind==='healer'&&!e.race){
-        if(!this.fearLeft(e.team)&&threats.filter(u=>dist(u,e)<285).length>=3)this.fear(e);
-        if(!e.repair&&own.some(q=>q!==e&&q.hp<this.maxHP(q)&&!q.build&&dist(q,e)<175))this.support(e);
-      }else if(e.kind==='healer'){
-        const injured=army.find(b=>b!==e&&b.hp<this.maxHP(b)*.75&&dist(b,e)<FIELD_RADIUS);
-        if(injured){
-          if(e.race===1){
-            if(e.radar)this.radar(e);
-            this.support(e);
-          }else if(e.hp>100)this.useSkill(e,'blood',injured);
-        }else if(e.race===1&&(e.radar?e.energy<65:e.energy>=95&&threats.length))this.radar(e);
+        if(!this.fearLeft(e.team)&&this.hasSkill(bt,'fear',0)&&threats.filter(u=>dist(u,e)<285).length>=2)this.fear(e);
+        if(!e.dismantle&&this.hasSkill(bt,'dismantle',0)&&!(e.skillCD>0)){
+          const eb=enemyBuildings.find(b=>dist(e,b)<210);
+          if(eb){this.orderDismantle(e,eb);continue;}
+        }
+        if(!e.repair&&!e.dismantle&&own.some(q=>q!==e&&q.hp<this.maxHP(q)&&!q.build&&dist(q,e)<175))this.support(e);
+      }else if(e.kind==='healer'&&e.race===1){
+        const injured=army.find(b=>b!==e&&b.hp<this.maxHP(b)*.78&&dist(b,e)<FIELD_RADIUS+40);
+        if(injured&&this.hasSkill(bt,'field',1)){
+          if(e.radar)this.radar(e);
+          this.support(e);
+        }else if(this.hasSkill(bt,'radar',1)&&(e.radar?e.energy<55:e.energy>=90&&threats.length)){
+          this.radar(e);
+        }
+      }else if(e.kind==='healer'&&e.race===2){
+        if(this.hasSkill(bt,'blood',2)&&!e.skillCD&&e.hp>95){
+          // Донор Хитар переливает ОЗ не только армии, но и повреждённому штабу/зданиям Хитар!
+          const woundedHQ=own.find(b=>b.kind==='hq'&&!b.build&&b.hp<this.maxHP(b)*.88&&dist(b,e)<360);
+          const woundedUnit=army.find(b=>b!==e&&b.hp<this.maxHP(b)*.78&&dist(b,e)<260);
+          const woundedBld=own.find(b=>isBuilding(b)&&!b.build&&b.hp<this.maxHP(b)*.75&&dist(b,e)<280);
+          const patient=woundedHQ||woundedUnit||woundedBld;
+          if(patient)this.orderSkill(e,'blood',patient);
+        }
       }
-      if(e.kind==='relay'&&e.race===1&&!e.cooldown&&army.some(u=>u.shield<this.armor(u)*.65&&dist(u,e)<PULSE_RADIUS))this.pulse(e);
+      // Реактор Люменов: Импульс щита (восстанавливает щиты и войскам, и штабу/башням вокруг).
+      if(e.kind==='relay'&&e.race===1&&!e.cooldown&&this.hasSkill(bt,'pulse',1)&&
+         own.some(u=>this.armor(u)&&u.shield<this.armor(u)*.68&&dist(u,e)<=PULSE_RADIUS)){
+        this.pulse(e);
+      }
+      // Крейсеры трёх рас: Титан Союза (Энергопушка + Радар), Ковчег Люменов (Перехватчики), Матка Хитар (Чутьё).
       if(e.kind==='cruiser'&&!e.race&&!e.charge){
-        const victim=seen.find(q=>q.hp>=300&&dist(e,q)<=CANNON_RANGE);
+        const victim=this.hasSkill(bt,'cannon',0)&&seen.find(q=>q.hp>=260&&dist(e,q)<=CANNON_RANGE);
         if(!e.radar&&e.energy>=100&&victim)this.cannon(e,victim);
-        else if(e.radar&&e.energy<35||!e.radar&&e.energy>90&&!victim&&threats.length)this.radar(e);
+        else if(this.hasSkill(bt,'radar',0)&&(e.radar&&e.energy<35||!e.radar&&e.energy>90&&!victim&&threats.length))this.radar(e);
       }
-      if(e.kind==='cruiser'&&e.race===2&&!(e.senseReady>t)&&
-         (threats.some(u=>dist(e,u)<300)||t%42<2))this.sense(e);
+      if(e.kind==='cruiser'&&e.race===2&&this.hasSkill(bt,'sense',2)&&!(e.senseReady>t)&&
+         (threats.some(u=>dist(e,u)<320)||t%42<2))this.sense(e);
       if(e.kind==='cruiser'&&e.race===1&&e.queue.length<2)this.produce(e,'escort');
-      if(!e.skillCD&&((e.kind==='spy'&&e.energy>=40)||(e.kind==='drone'&&!e.race&&l>=2))){
+      // Шпион Хитар: Закопаться при просадке ОЗ и выкопаться после регенерации.
+      if(e.kind==='spy'&&e.race===2&&this.hasSkill(bt,'burrow',2)){
+        if(!e.buried&&e.hp<this.maxHP(e)*.48&&threats.some(u=>dist(u,e)<190)){this.burrow([e]);continue;}
+        if(e.buried&&e.hp>=this.maxHP(e)*.92&&!threats.some(u=>dist(u,e)<120)){this.burrow([e]);continue;}
+      }
+      // Активные способности шпионов (Помехи / Гипноз / Иллюзия / Заражение) и дрона Союза (Переделка) — только если изучены в лаборатории!
+      if(!e.skillCD&&!e.buried&&((e.kind==='spy'&&e.energy>=40)||(e.kind==='drone'&&!e.race&&l>=1&&!e.repair&&!e.constructing))){
         const key=e.kind==='drone'?'convert':['jam','hypno','infect'][e.race];
-        const q=threats.find(b=>!this.allied(b.team,bt)&&!(b.jammedUntil>t)&&this.canAim(e,b,key)&&dist(e,b)<skills[key].range);
-        if(q)this.useSkill(e,key,q);
+        if(this.hasSkill(bt,key,e.race)){
+          const pool=key==='jam'?seen.filter(b=>!this.allied(b.team,bt)&&(isArmy(b)||b.kind==='tower')):
+            seen.filter(b=>!this.allied(b.team,bt)&&(b.kind==='drone'||b.kind==='scout'));
+          const q=pool.find(b=>!(b.jammedUntil>t)&&this.canAim(e,b,key)&&dist(e,b)<=skills[key].range+35);
+          if(q)this.orderSkill(e,key,q);
+          else if(e.kind==='spy'&&e.race===1&&!e.cast&&e.energy>=55&&this.hasSkill(bt,'illusion',1)&&threats.some(u=>dist(u,e)<240)){
+            const model=own.find(u=>(u.kind==='cruiser'||u.kind==='tank')&&dist(u,e)<190);
+            if(model)this.orderSkill(e,'illusion',model);
+          }
+        }
       }
       if((e.kind==='nova'&&!e.cooldown)||(e.kind==='hq'&&e.capturedNova)){
         const buildings=seen.filter(b=>isBuilding(b)&&!this.allied(b.team,bt)&&!this.all.some(u=>!isBuilding(u)&&this.allied(u.team,bt)&&dist(u,b)<=NOVA_RADIUS));
         const q=buildings.find(b=>b.kind==='hq')||buildings.find(b=>b.kind==='nova')||buildings[0];
         if(q)this.launch(e,q);
       }
-      if(l>=2&&isArmy(e)&&!e.cloaked&&e.order!=='move'&&units[e.kind].damage){
+      if(l>=2&&isArmy(e)&&!e.cloaked&&e.order!=='move'&&units[e.kind].damage&&!e.dismantle){
         const q=threats.find(b=>!this.allied(b.team,bt)&&!(b.infection&&this.allied(b.infection.team,bt))&&dist(e,b)<=stats(e.kind,e.race).range+units[b.kind].r);
         if(q&&q.id!==e.target)this.set(e,'focus',q,q.id);
       }
@@ -2581,10 +2792,15 @@ class Match {
     if(!home)return;
     const enemyHQs=this.buildings.filter(b=>!this.allied(b.team,bt)&&b.kind==='hq'&&!b.illusion&&!b.build&&b.hp>0);
     if(!enemyHQs.length)return;
-    enemyHQs.sort((a,b)=>dist(home,a)-dist(home,b));
-    const target=enemyHQs[0];
     const seen=this.all.filter(u=>!this.allied(u.team,bt)&&u.hp>0&&this.visible(u,bt));
+    // Умный динамический выбор наиболее выгодного противника вместо тупого удара только по ближайшему.
+    const target=this.pickBotTarget(bt,l,home,army,enemyHQs,brain);
     if(l)this.botTactics(bt,l,own,army,seen);
+    else{
+      // Даже на «Разведке» (l===0) бот Союза чинит свой повреждённый штаб дронами.
+      const workers=own.filter(e=>e.kind==='drone');
+      if(workers.some(w=>w.race===0))this.botUnionMaintenance(bt,own,workers,s.stock[bt],null);
+    }
     const bases=own.filter(isBuilding);
     const danger=l&&seen.find(u=>!this.allied(u.team,bt)&&!(u.infection&&this.allied(u.infection.team,bt))&&units[u.kind].damage&&bases.some(b=>dist(b,u)<300));
     const aiDue=s.players?brain.ai:s.ai;
@@ -2593,7 +2809,7 @@ class Match {
       if(s.players)brain.ai=nextAi;else s.ai=nextAi;
       this.botEconomy(bt,l,brain,own,army,danger);
     }
-    if(l>=2&&t>=12){
+    if(l>=1&&t>=12){
       const scout=this.get(brain.scout);
       if(scout&&scout.team===bt){
         if(danger||seen.some(u=>!this.allied(u.team,bt)&&dist(scout,u)<205)||!scout.goal||t>brain.turn){
@@ -2603,13 +2819,16 @@ class Match {
           delete brain.scout;
         }
       }else if(!danger&&t>=(brain.probeAt||0)){
-        const wing=army.find(u=>u.kind==='wing'&&!u.target&&!brain.march.includes(u.id)&&dist(home,u)<300);
+        const wing=army.find(u=>u.kind==='wing'&&!u.target&&!brain.march.includes(u.id)&&dist(home,u)<320);
         if(wing){
-          const mid=point(home.x*.62+target.x*.38,home.y*.62+target.y*.38);
-          const bonus=s.bonuses.filter(b=>b.readyAt<=t&&dist(home,b)<dist(home,target)*.52)
+          // Разведчик по очереди проверяет разные вражеские направления и бонусы, а не одну точку.
+          const probeIdx=(brain.probeIdx=(brain.probeIdx||0)+1);
+          const probeHQ=enemyHQs[probeIdx%enemyHQs.length]||target;
+          const mid=point(home.x*.55+probeHQ.x*.45,home.y*.55+probeHQ.y*.45);
+          const bonus=s.bonuses.filter(b=>b.readyAt<=t&&dist(home,b)<dist(home,probeHQ)*.58)
             .sort((a,b)=>dist(mid,a)-dist(mid,b))[0];
           this.set(wing,'move',bonus||mid);brain.scout=wing.id;
-          brain.turn=t+20;brain.probeAt=t+55;
+          brain.turn=t+22;brain.probeAt=t+48;
         }
       }
     }
@@ -2624,19 +2843,42 @@ class Match {
       brain.safeAt=t+6;
     }else if(t>=(brain.safeAt||0)){
       const marching=army.filter(e=>brain.march.includes(e.id));
-      for(const e of marching)if(!e.goal&&!e.target&&dist(e,target)>100)this.set(e,'advance',target);
+      for(const e of marching){
+        const goalHQ=(e.raidHQ&&this.get(e.raidHQ))||target;
+        const validGoal=(goalHQ&&goalHQ.hp>0&&!this.allied(goalHQ.team,bt))?goalHQ:target;
+        if(!e.goal&&!e.target&&validGoal&&dist(e,validGoal)>100)this.set(e,'advance',validGoal);
+      }
       const raidDue=s.players?brain.raid:s.raid;
       const waveNum=s.players?brain.wave:s.wave;
       if(t>=raidDue){
         const fresh=army.filter(e=>e.id!==brain.scout&&!brain.march.includes(e.id)&&dist(e,this.hq(bt,e))<500);
-        const reserve=[1,3,5,6][l],size=Math.min([2,5,7,9][l]+Math.floor(waveNum/2),fresh.length-reserve);
-        if(size>=[1,4,6,7][l]){
+        const reserve=[1,3,4,5][l],size=Math.min([2,5,7,9][l]+Math.floor(waveNum/2),fresh.length-reserve);
+        if(size>=[1,4,5,6][l]){
+          // Перед отправкой новой ударной волны заново пересчитываем самого выгодного противника.
+          brain.retargetAt=0;
+          const strikeTarget=this.pickBotTarget(bt,l,home,army,enemyHQs,brain)||target;
           fresh.sort((a,b)=>Number(b.kind==='cruiser')-Number(a.kind==='cruiser'));
           const group=fresh.slice(0,size);
-          this.command(group,'advance',target);
+          const altHQs=enemyHQs.filter(h=>h.team!==strikeTarget.team);
+          // На Ветеране/Маршале при избытке войск и наличии 2+ врагов выделяем быстрый диверсионный отряд на второго врага (рейд по дронам/базе).
+          if(l>=2&&altHQs.length&&group.length>=7){
+            const raiders=group.filter(u=>u.kind==='wing'||u.kind==='scout').slice(0,2);
+            const mainForce=group.filter(u=>!raiders.includes(u));
+            const secondHQ=altHQs.sort((a,b)=>dist(home,a)-dist(home,b))[0];
+            for(const u of mainForce)u.raidHQ=strikeTarget.id;
+            for(const u of raiders)u.raidHQ=secondHQ.id;
+            if(mainForce.length)this.command(mainForce,'advance',strikeTarget);
+            if(raiders.length){
+              this.command(raiders,'advance',secondHQ);
+              this.notify('Замечен вражеский отряд','alarm',secondHQ.team);
+            }
+          }else{
+            for(const u of group)u.raidHQ=strikeTarget.id;
+            this.command(group,'advance',strikeTarget);
+          }
           for(const e of group)if(e.kind==='spy'&&e.energy>=60)this.cloak([e],true);
           brain.march=marching.concat(group).map(e=>e.id);
-          this.notify('Замечен вражеский отряд','alarm',target.team);
+          this.notify('Замечен вражеский отряд','alarm',strikeTarget.team);
           const nextRaid=t+[64,44,33,25][l];
           if(s.players){brain.raid=nextRaid;brain.wave++;}
           else{s.raid=nextRaid;s.wave++;}
