@@ -227,7 +227,8 @@ function drawOre(o){
     fill(px-v*4.5,py,v*9,1,WHITE);fill(px,py-v*5.5,1,v*11,WHITE);
   }
   if(z>=.78){
-    const txt=left>=1000?(left%1000===0?(left/1000)+'К':(left/1000).toFixed(1)+'К'):String(left);
+    const k=Math.floor(left/100)/10;
+    const txt=left>=1000?(Number.isInteger(k)?k+'К':k.toFixed(1)+'К'):String(left);
     fill(x-15,y+7,30,10,'#04101db8');
     label(txt,x,y+12,8.5,amber?'#ffd87a':'#8ef4ff','center','Russo',28);
   }
