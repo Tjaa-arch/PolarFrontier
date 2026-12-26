@@ -37,6 +37,8 @@ function selectAll(){
     cur.every(u=>u.team===me&&isArmy(u)&&u.kind!=='spy');
   // 1-е нажатие: армия без шпионов. 2-е нажатие: армия + шпионы. 3-е нажатие: снова без шпионов.
   const pick=(isNoSpiesSelected&&hasSpies)||!noSpies.length?withSpies:noSpies;
+  const guarded=pick.filter(u=>u.guardId||u.order==='guard');
+  if(guarded.length)issue('clearGuard',guarded);
   select(pick);focusArmy(pick);
   if(hasSpies&&noSpies.length){
     toast(pick===withSpies?'Армия + шпионы ('+pick.length+')':'Армия без шпионов ('+pick.length+')',pick===withSpies?GOLD:CYAN);
@@ -218,6 +220,8 @@ function fieldTap(p){
         select(game.all.filter(q=>q.kind===b.kind&&q.race===b.race&&q.team===me&&inScreen(q)&&!q.parent));
       }else select([b]);
       lastTap={kind:b.kind,time:elapsed};audio.play('ok');
+    }else if(b&&game.allied(b.team,me)){
+      toast('Союзник · '+TEAM[b.team]+' · '+game.name(b.kind,b.team,b.race),LIME);
     }
     return;
   }
@@ -234,7 +238,7 @@ function fieldTap(p){
   }
   if(mode==='cannon'){
     e=pickQuickActor(e,at);
-    const target=aimEntityAt(at,q=>q.team!==me);
+    const target=aimEntityAt(at,q=>!game.allied(q.team,me));
     const err=issue('cannon',[e],target?{enemy:target.id}:{p:point(at.x,at.y)});
     if(err){warn(err);return;}
     const walking=Boolean(e.cast)||(lan.playing&&me!==0&&dist(e,target||at)>CANNON_RANGE);
@@ -245,7 +249,7 @@ function fieldTap(p){
   }
   if(mode==='field'){
     e=pickQuickActor(e,at);
-    const target=aimEntityAt(at,q=>q.team===me&&!q.illusion&&!q.build);
+    const target=aimEntityAt(at,q=>game.allied(q.team,me)&&!q.illusion&&!q.build);
     const err=issue('support',[e],target?{enemy:target.id}:{p:point(at.x,at.y)});
     if(err){warn(err);return;}
     const walking=Boolean(e.cast)||(lan.playing&&me!==0&&dist(e,target||at)>FIELD_RADIUS-14);
@@ -256,16 +260,30 @@ function fieldTap(p){
   }
   if(mode==='repair'){
     e=pickQuickActor(e,at);
-    const target=aimEntityAt(at,q=>q!==e&&q.team===me&&!q.illusion&&!q.build&&!q.cloaked&&!q.buried&&q.hp<game.maxHP(q));
+    const target=aimEntityAt(at,q=>q!==e&&game.allied(q.team,me)&&!q.illusion&&!q.build&&!q.cloaked&&!q.buried&&q.hp<game.maxHP(q));
+    if(e.kind==='drone'&&!target){warn('Коснитесь повреждённого своего/союзного объекта');return;}
     const err=issue('repairTarget',[e],target?{enemy:target.id}:{p:point(at.x,at.y)});
     if(err){warn(err);return;}
     game.emit('waypoint',target||at,{},.75);
-    toast(target?'Ремонт · '+game.name(target.kind,me,target.race):'В пути · Авторемонт',LIME);
+    toast(target?'Ремонт · '+game.name(target.kind,target.team,target.race)+(target.team!==me?' (Союзник)':''):'В пути · Авторемонт',LIME);
     audio.play('move');
     clearMode();return;
   }
+  if(mode==='guard'){
+    const target=aimEntityAt(atRaw,q=>game.allied(q.team,me)&&!q.illusion&&!q.parent&&(group.length>1||q.id!==e.id));
+    if(!target){warn('Выберите своего/союзного юнита или здание для охраны');return;}
+    const guards=group.filter(u=>u.id!==target.id&&!isBuilding(u)&&!u.build&&!u.parent);
+    const err=issue('guard',guards,{enemy:target.id});
+    if(err){warn(err);return;}
+    game.emit('waypoint',target,{},.75);
+    toast((isBuilding(target)?'Охрана здания · ':'Охрана · ')+game.name(target.kind,target.team,target.race)+(target.team!==me?' (Союзник)':''),CYAN);
+    audio.play('move');
+    if(target.team===me&&guards.length&&group.length>1)select([target]);
+    else clearMode();
+    return;
+  }
   if(mode==='strike'){
-    const target=aimEntityAt(at,q=>q.team!==me&&isBuilding(q));
+    const target=aimEntityAt(at,q=>!game.allied(q.team,me)&&isBuilding(q));
     if(!target){
       warn('Нужно видимое здание врага. Разведайте цель шпионом');return;
     }
@@ -296,7 +314,7 @@ function fieldTap(p){
     clearMode();audio.play('move');return;
   }
   if(mode==='dismantle'){
-    const target=aimEntityAt(at,q=>isBuilding(q)&&q.team!==me);
+    const target=aimEntityAt(at,q=>isBuilding(q)&&!game.allied(q.team,me));
     const err=issue('dismantle',[e],target?{enemy:target.id}:{p:point(at.x,at.y)});
     if(err){warn(err);return;}
     game.emit('target',target||at,{},.75);
@@ -310,15 +328,54 @@ function fieldTap(p){
     if(err)warn(err);else{toast('Продолжение стройки',CYAN);audio.play('ok');}
     return;
   }
-  if(e.repair&&b&&b!==e&&b.team===me&&!b.illusion&&!b.build&&!b.cloaked&&!b.buried&&b.hp<game.maxHP(b)){
+  if(e.repair&&b&&b!==e&&game.allied(b.team,me)&&!b.illusion&&!b.build&&!b.cloaked&&!b.buried&&b.hp<game.maxHP(b)){
     const err=issue('repairTarget',[e],{enemy:b.id});
-    if(err)warn(err);else toast('Ремонт · '+game.name(b.kind,me,b.race));
+    if(err)warn(err);else toast('Ремонт · '+game.name(b.kind,b.team,b.race)+(b.team!==me?' (Союзник)':''),LIME);
+    return;
+  }
+  // Прямой клик по союзному (чужому в союзе) объекту: не захватываем управление, а назначаем охрану или ремонт.
+  if(b&&b.team!==me&&game.allied(b.team,me)){
+    const guards=group.filter(u=>isArmy(u)&&!u.parent);
+    if(guards.length&&!b.parent&&!b.illusion){
+      const err=issue('guard',guards,{enemy:b.id});
+      if(err)warn(err);
+      else{
+        game.emit('waypoint',b,{},.75);
+        toast('Охрана союзника · '+game.name(b.kind,b.team,b.race)+' ('+guards.length+')',CYAN);
+        audio.play('move');
+      }
+      return;
+    }
+    if(e.kind==='drone'&&e.race===0&&group.length===1&&!e.illusion&&!b.build&&!b.illusion&&!b.cloaked&&!b.buried&&b.hp<game.maxHP(b)){
+      const err=issue('repairTarget',[e],{enemy:b.id});
+      if(err)warn(err);
+      else{
+        game.emit('waypoint',b,{},.75);
+        toast('Ремонт союзника · '+game.name(b.kind,b.team,b.race),LIME);
+        audio.play('move');
+      }
+      return;
+    }
+    toast('Союзник · '+TEAM[b.team]+' · '+game.name(b.kind,b.team,b.race),LIME);
     return;
   }
   if(b&&b.team===me){
     // Не перехватываем клик на автономных пчёл/перехватчиков (b.parent), когда игрок отдаёт приказ выбранному отряду.
     if(b.parent){
       if(!group.length||isBuilding(e)){select([game.get(b.parent)]);audio.play('ok');return;}
+    }else if(group.length>=2&&group.some(isArmy)&&!b.illusion){
+      // Выделено несколько юнитов + клик по своему юниту или зданию: оставшиеся юниты идут за ним и охраняют его.
+      const guards=group.filter(u=>u.id!==b.id&&isArmy(u)&&!u.parent);
+      if(guards.length){
+        const err=issue('guard',guards,{enemy:b.id});
+        if(!err){
+          game.emit('waypoint',b,{},.75);
+          select([b]);
+          toast((isBuilding(b)?'Охрана здания · ':'Охрана · ')+game.name(b.kind,b.team,b.race)+' ('+guards.length+')',CYAN);
+          audio.play('move');
+          return;
+        }
+      }
     }else{
       if(isArmy(b)&&lastTap&&lastTap.kind===b.kind&&elapsed-lastTap.time<.36){
         select(game.all.filter(q=>q.kind===b.kind&&q.race===b.race&&q.team===me&&inScreen(q)&&!q.parent));
@@ -331,14 +388,14 @@ function fieldTap(p){
     issue('mine',[e],{node:dep.i});game.emit('waypoint',dep,{},.7);audio.play('move');return;
   }
   const hasArmed=group.some(u=>units[u.kind].damage&&!isBuilding(u));
-  if(b&&b.team!==me&&hasArmed){send(group,'focus',b,b.id);return;}
+  if(b&&!game.allied(b.team,me)&&hasArmed){send(group,'focus',b,b.id);return;}
   if(group.some(u=>!isBuilding(u))){
     const engaged=group.filter(u=>game.isEngaged(u));
     const allEngaged=engaged.length>0&&engaged.length===group.length;
     const base=hasArmed&&!allEngaged&&enemyBases().find(hq=>dist(at,hq)<56);
     let nearEnemy=null;
     if(hasArmed&&!allEngaged){
-      const cand=game.all.find(q=>q.team!==me&&q.hp>0&&game.visible(q)&&dist(at,q)<=units[q.kind].r+34);
+      const cand=game.all.find(q=>!game.allied(q.team,me)&&q.hp>0&&game.visible(q)&&dist(at,q)<=units[q.kind].r+34);
       if(cand){
         // Если часть отряда в бою, но точка клика дальше от врага, чем сами сражающиеся юниты — это отступление ('move').
         const retreating=engaged.length>0&&engaged.every(u=>dist(at,cand)>dist(u,cand)+14);
@@ -351,7 +408,7 @@ function fieldTap(p){
     return;
   }
   if(dep)toast('Выберите дрона и коснитесь месторождения');
-  else if(b&&b.team!==me)toast('Выберите армию, затем цель');
+  else if(b&&!game.allied(b.team,me))toast('Выберите армию, затем цель');
   else if(e.kind==='tower')toast('Турель автоматически атакует цели в радиусе');
   else if(e.kind==='relay')toast('Реактор добавляет 8 мест для техники');
   else if(e.kind==='factory')toast('Коснитесь машины внизу, чтобы добавить её в очередь');
@@ -460,7 +517,8 @@ function up(ev){
       }
     }
   }else if(!old.moved&&!modal)fieldTap(p);
-  if(!modal&&['skill','cannon','field','repair','dismantle'].includes(mode)&&view().length!==1)clearMode();
+  if(!modal&&['skill','cannon','field','repair','repairList','dismantle'].includes(mode)&&view().length!==1)clearMode();
+  if(!modal&&mode==='guard'&&!view().length)clearMode();
   if(!modal)save();
   draw();
 }

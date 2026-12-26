@@ -590,10 +590,11 @@ function drawEntity(e){
     }
   }
   if(e.cargo)glow(x,sy,5,e.resource?GOLD:CYAN);
+  const isAlly=e.team!==me&&game.allied(e.team,me);
   const top=sy-(a.building?h*.7:k==='cruiser'?h*.36:r*.95);
   const width=Math.round(Math.max(k==='escort'?12:20,r*1.38)),bx=Math.round(x-width/2),by=Math.round(top-6);
   if(isSel||(!ally&&!e.parent)||e.hp<hp-.5||e.queue.length){
-    fill(bx-1,by-1,width+2,5,'#04101fee');
+    fill(bx-1,by-1,width+2,5,isAlly?'#0e3b24ee':'#04101fee');
     fill(bx,by,width,3,'#440e23');
     fill(bx,by,width*clamp(e.hp/hp,0,1),3,!ally?PAINT[e.team]:e.hp/hp<.27?'#ff9159':LIME);
     let strip=by+4;
@@ -605,10 +606,15 @@ function drawEntity(e){
       fill(bx-1,strip,width+2,3,'#0b0f27');fill(bx,strip,width*e.energy/100,2,'#e79aff');
     }
   }
+  if(isAlly&&!e.parent){
+    poly([bx-5,by+1.5,bx-2,by-1.8,bx+1,by+1.5,bx-2,by+4.8],LIME,'#042014',.8);
+  }
   if(e.buff)bonusGlyph(e.buff,bx-8,by+2,12);
   if(e.repair&&ally){
     oval(bx+width+7,by+2,6,6,'#071924',skillColor.repair);
     medCross(bx+width+7,by+2,3.6,skillColor.repair);
+  }else if(e.guardId&&e.order==='guard'&&ally){
+    poly([bx+width+7,by-3,bx+width+12,by-1,bx+width+11,by+4,bx+width+7,by+7,bx+width+3,by+4,bx+width+2,by-1],'#0a2838',CYAN,1.1);
   }
   const now=game.s.time;
   const status=e.infection?'infect':e.hypnosis?'hypno':e.jammedUntil>now?'jam':null;
@@ -652,7 +658,7 @@ function fogLayer(){
   fc.globalCompositeOperation='source-over'; fc.fillStyle='rgba(2,9,24,.73)';
   fc.clearRect(0,0,fog.width,fog.height);fc.fillRect(0,0,fog.width,fog.height);
   fc.globalCompositeOperation='destination-out';
-  for(const b of game.all)if(b.team===me){
+  for(const b of game.all)if(game.allied(b.team,me)){
     const x=b.x/5,y=b.y/5,v=Math.max(game.detection(b),b.build?65:stats(b.kind,b.race).vision)/5;
     const stamp=visionMask(v),r=stamp.width*.5;
     fc.drawImage(stamp,x-r,y-r*YS,r*2,r*2*YS);
@@ -1074,6 +1080,15 @@ function paintWorld(){
       oval(e.patrol.a.x,e.patrol.a.y,6,3.6,LIME+'33',LIME,1.2);
       oval(e.patrol.b.x,e.patrol.b.y,6,3.6,LIME+'33',LIME,1.2);
       c.restore();
+    }else if(e.order==='guard'&&e.guardId){
+      const vip=game.get(e.guardId);
+      if(vip&&vip.hp>0){
+        c.save();c.setLineDash([4,4]);c.lineDashOffset=-elapsed*12;
+        line(e.x,e.y,vip.x,vip.y,'#58eeff99',1.3);
+        c.setLineDash([]);
+        oval(vip.x,vip.y,units[vip.kind].r+6,(units[vip.kind].r+6)*YS,'#58eeff14',CYAN,1.3);
+        c.restore();
+      }
     }else if(e.rally||e.goal){
       const p=e.rally||e.goal;
       if(e.rally||selected.length===1){
@@ -1083,26 +1098,44 @@ function paintWorld(){
       }
     }
   }
+  // Показываем линии охраны к выделенному юниту или зданию.
+  if(group.length===1){
+    const vip=group[0];
+    for(const g of game.all)if(g.team===me&&g.hp>0&&g.order==='guard'&&g.guardId===vip.id){
+      c.save();c.setLineDash([4,4]);c.lineDashOffset=-elapsed*12;
+      line(g.x,g.y,vip.x,vip.y,'#58eeff77',1.15);
+      c.restore();
+    }
+  }
   for(const b of bodies)drawEntity(b);
-  if(aiming)for(const b of bodies){
-    const ok=mode==='cannon'?b.team!==me:
-      mode==='dismantle'?isBuilding(b)&&b.team!==me:
-      mode==='field'?b.team===me&&!b.illusion&&!b.build&&(b.hp<game.maxHP(b)||(b!==actor&&b.energy<100)):
-      mode==='repair'?b!==actor&&b.team===me&&!b.illusion&&!b.build&&!b.cloaked&&!b.buried&&b.hp<game.maxHP(b):
-      game.canAim(actor,b,plan);
+  if(mode==='guard'&&group.length){
+    for(const b of bodies){
+      if(!game.allied(b.team,me)||b.illusion||b.parent)continue;
+      if(group.length===1&&b.id===group[0].id)continue;
+      const a=stats(b.kind,b.race),r=a.r+5,ty=b.y-(a.building||a.air?13:0);
+      brackets(b.x,ty,r,r*.84,'#031324',6,3.3);
+      brackets(b.x,ty,r,r*.84,CYAN,6,1.75);
+    }
+  }
+  if(aiming||mode==='repairList')for(const b of bodies){
+    const ok=mode==='cannon'?!game.allied(b.team,me):
+      mode==='dismantle'?isBuilding(b)&&!game.allied(b.team,me):
+      mode==='field'?game.allied(b.team,me)&&!b.illusion&&!b.build&&(b.hp<game.maxHP(b)||(b!==actor&&b.energy<100)):
+      (mode==='repair'||mode==='repairList')?b!==actor&&game.allied(b.team,me)&&!b.illusion&&!b.build&&!b.cloaked&&!b.buried&&b.hp<game.maxHP(b):
+      aiming&&game.canAim(actor,b,plan);
     if(!ok)continue;
     const a=stats(b.kind,b.race),r=a.r+5;
     const ty=b.y-(a.building||a.air?13:0);
-    const inRange=dist(actor,b)<=aiming.range+(mode==='cannon'?0:a.r);
+    const inRange=!aiming||dist(actor,b)<=aiming.range+(mode==='cannon'?0:a.r);
     const tone=mode==='cannon'?(inRange?GOLD:'#ff9f45'):
-      (mode==='field'||mode==='repair')?(inRange?LIME:CYAN):
+      (mode==='field'||mode==='repair'||mode==='repairList')?(inRange?LIME:CYAN):
       inRange?skillColor[plan]:GOLD;
     brackets(b.x,ty,r,r*.84,'#031324',6,3.3);
     brackets(b.x,ty,r,r*.84,tone,6,1.75);
   }
   for(const f of game.effects){
     if(!inView(f)||f.hidden)continue;
-    if(f.type!=='waypoint'&&f.type!=='target'&&f.team!==me&&!spectating()&&!game.visible(f))continue;
+    if(f.type!=='waypoint'&&f.type!=='target'&&!(f.team!==undefined&&game.allied(f.team,me))&&!spectating()&&!game.visible(f))continue;
     fx(f);
   }
   for(const pos of enemyBases()){
@@ -1114,7 +1147,7 @@ function paintWorld(){
     label(lan.playing?TEAM[t].toUpperCase():'ШТАБ ВРАГА',x,y+33,10,col,'center','Russo');
   }
   if(mode==='strike'){
-    for(const b of bodies)if(isBuilding(b)&&b.team!==me){
+    for(const b of bodies)if(isBuilding(b)&&!game.allied(b.team,me)){
       const r=units[b.kind].r+5;
       brackets(b.x,b.y-13,r,r*.85,RED,10,2);
       glyph('target',b.x,b.y-14,GOLD,1.1);

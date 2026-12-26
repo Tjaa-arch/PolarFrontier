@@ -1,6 +1,6 @@
 'use strict';
 let setup={};
-let hits=[],pressed='',plan='',mapBox, helpPage=0, panelTx=null, quickSpec=null, lastSpecTap=null;
+let hits=[],pressed='',plan='',mapBox, helpPage=0, repairPage=0, panelTx=null, quickSpec=null, lastSpecTap=null;
 let creativeTab=0, creativeUnitIdx=0, creativePad=null, tacticsOpen=false;
 const CREATIVE_UNITS=['all','scout','tank','wing','spy','healer','cruiser','escort','drone','tower','nova','hq'];
 const safeW=()=>sw-safe.l-safe.r;
@@ -266,9 +266,13 @@ function topBar(){
   label(game.race(me).name+'   /   '+(lan.playing?'Сетевая игра':isCr?'Творческий  ▾':'Выбор расы  ▾'),
     63+sl,35,14.5,isCr?GOLD:game.race(me).color,'left','Exo',171);
   zone('setup',0,0,243+sl,48,()=>openModal(lan.playing?'pause':'level'));
+  let tacX=250+sl;
   if(!spectating()){
     const allDrones=game.all.filter(u=>u.team===me&&u.kind==='drone'&&!u.illusion&&u.hp>0&&!u.parent);
     const freeDrones=allDrones.filter(u=>u.order!=='gather'&&!u.cast&&!u.constructing&&!u.converting&&!u.repair&&!u.goal);
+    const unionDrones=allDrones.filter(u=>u.race===0);
+    const repairDrones=unionDrones.filter(u=>u.repair||u.cast?.type==='repairSpot');
+    const showRep=game.s.races[me]===0||unionDrones.length>0;
     const cur=view()[0];
     const pickDrone=list=>{
       if(!list.length){toast('Нет доступных дронов',GOLD);return;}
@@ -276,22 +280,45 @@ function topBar(){
       const next=list[(idx+1)%list.length];
       select([next]);centerOn(next);
     };
-    const dx=6+sl,dy=54,fw=128,aw=106;
+    const dx=6+sl,dy=54,fw=showRep?104:128,aw=showRep?86:106,rw=96;
     btn('freeDrones',dx,dy,fw,29,()=>pickDrone(freeDrones.length?freeDrones:allDrones),freeDrones.length?GOLD:'',true);
-    iconSprite('drone',dx+17,dy+14.5,20,game.s.races[me]);
-    label('Своб. '+freeDrones.length,dx+33,dy+15,13.5,freeDrones.length?GOLD:DIM,'left','Russo',fw-38);
+    iconSprite('drone',dx+15,dy+14.5,19,game.s.races[me]);
+    label('Своб. '+freeDrones.length,dx+29,dy+15,13,freeDrones.length?GOLD:DIM,'left','Russo',fw-33);
 
-    btn('allDrones',dx+fw+5,dy,aw,29,()=>pickDrone(allDrones),allDrones.length?CYAN:'',true);
-    iconSprite('drone',dx+fw+22,dy+14.5,20,game.s.races[me]);
-    label('Все '+allDrones.length,dx+fw+37,dy+15,13.5,allDrones.length?WHITE:DIM,'left','Russo',aw-42);
+    btn('allDrones',dx+fw+4,dy,aw,29,()=>pickDrone(allDrones),allDrones.length?CYAN:'',true);
+    iconSprite('drone',dx+fw+19,dy+14.5,19,game.s.races[me]);
+    label('Все '+allDrones.length,dx+fw+33,dy+15,13,allDrones.length?WHITE:DIM,'left','Russo',aw-37);
+
+    if(showRep){
+      const rx=dx+fw+4+aw+4;
+      btn('repairDrones',rx,dy,rw,29,()=>{
+        if(repairDrones.length){
+          pickDrone(repairDrones);
+        }else if(unionDrones.length){
+          const freeU=unionDrones.filter(u=>u.order!=='gather'&&!u.cast&&!u.constructing&&!u.converting&&!u.repair&&!u.goal);
+          const pick=freeU[0]||unionDrones[0];
+          select([pick]);centerOn(pick);
+          const hasDmg=game.all.some(u=>u!==pick&&game.allied(u.team,me)&&u.hp>0&&!u.illusion&&!u.build&&!u.cloaked&&!u.buried&&u.hp<game.maxHP(u));
+          if(hasDmg){repairPage=0;setMode('repairList');}
+          else toast('Нет дронов на ремонте · выбран дрон',LIME);
+        }else{
+          toast('Нет ремонтных дронов',GOLD);
+        }
+      },repairDrones.length?LIME:'',true);
+      glyph('fix',rx+15,dy+14.5,repairDrones.length?LIME:DIM,.62);
+      label('Рем. '+repairDrones.length,rx+28,dy+15,13,repairDrones.length?LIME:DIM,'left','Russo',rw-32);
+      tacX=rx+rw+5;
+    }else{
+      tacX=dx+fw+4+aw+6;
+    }
   }
   if(!spectating()&&!modal){
     const tac=game.tactics(me);
     const fTag=tac.fire==='focus'?'10→1':tac.fire==='duel'?'1×1':'Авто';
     const pTag=tac.prio==='strong'?'Сил.':'Ближ.';
-    const tx=250+sl,tw=148;
+    const tx=tacX,tw=142;
     btn('tacticsBtn',tx,54,tw,29,()=>{tacticsOpen=!tacticsOpen;lastView='';},tacticsOpen?CYAN:'',true);
-    label('Тактика: '+fTag+' · '+pTag,tx+tw/2,68.5,12.5,tacticsOpen?CYAN:WHITE,'center','Russo',tw-10);
+    label('Тактика: '+fTag+' · '+pTag,tx+tw/2,68.5,12,tacticsOpen?CYAN:WHITE,'center','Russo',tw-10);
   }
   const showBoth=isCr&&bridge&&safeW()>=900;
   const showLan=bridge&&(!isCr||showBoth);
@@ -347,9 +374,11 @@ function miniMap(){
     if(!game.visible(b)&&(b.kind!=='hq'||b.build||b.illusion))continue;
     const a=x+b.x*w/W,d=y+b.y*h/H;
     const color=b.team!==me?PAINT[b.team]:isBuilding(b)?'#76f6ff':'#adff9c';
+    const isAlly=b.team!==me&&game.allied(b.team,me);
     const r=b.kind==='hq'?3.5:isBuilding(b)?2.4:1.65;
+    if(isAlly)fill(a-r-.8,d-r-.8,2*r+1.6,2*r+1.6,LIME);
     fill(a-r,d-r,2*r,2*r,color);
-    if(b.kind==='hq')brackets(a,d,6,6,color,3);
+    if(b.kind==='hq')brackets(a,d,6,6,isAlly?LIME:color,3);
   }
   for(const s of game.s.strikes){
     oval(x+s.x*w/W,y+s.y*h/H,6+Math.sin(elapsed*9),6+Math.sin(elapsed*9),null,GOLD,2);
@@ -414,8 +443,15 @@ function specialStatus(e){
   if(e.capturedNova)return 'Контрудар готов';
   if(e.study)return (e.study.key==='guard'?GUARD.names[e.race]:researchTypes[e.study.key])+' · '+Math.ceil(e.study.remaining)+' с';
   if(e.guard)return ['Ловушка · 20%','Энергощит · '+Math.floor(e.guardEnergy||0)+'%','Отражение · 30%'][e.race];
+  if(e.order==='guard'&&e.guardId){
+    const vip=game.get(e.guardId);
+    if(vip)return 'Охраняет · '+game.name(vip.kind,vip.team,vip.race);
+  }
   if(isBuilding(e)&&e.hp<game.maxHP(e)&&!e.build)return 'Нужен ремонт';
-  if(e.repair)return 'Авторемонт';
+  if(e.repair){
+    const pat=e.patient?game.get(e.patient):null;
+    return pat?'Ремонт · '+game.name(pat.kind,pat.team,pat.race):'Авторемонт';
+  }
   if(e.kind==='cruiser'&&e.race===2)return 'Рой '+game.fleet(e).length+'/15 · Радиус '+game.swarmRadius(e);
   if(isTitan(e)||e.radar)return (e.radar?'Радар · ':'Энергия · ')+Math.floor(e.energy)+'%';
   if(e.kind==='healer'&&e.race)return e.race===1?'Энергия · '+Math.floor(e.energy)+'%':'Переливание · 95';
@@ -517,6 +553,7 @@ function actions(group){
   }};
   const advance={sym:'advance',name:'Вперёд',fn:()=>setMode('advance')};
   const patrol={sym:'patrol',name:'Патруль',color:LIME,fn:()=>setMode('patrol')};
+  const guard={sym:'guard',name:'Охрана',color:CYAN,fn:()=>setMode('guard')};
   const support=name=>({sym:'fix',name,color:LIME,fn:()=>{
     if(e.kind==='healer'&&e.race===1){
       const lockErr=game.skillLockError(me,'field',1);
@@ -524,7 +561,7 @@ function actions(group){
       const zeroCD=game.isCreative(me)&&game.abilityCD(e,20,20)<=.05;
       if(!zeroCD&&e.fieldUntil>game.s.time){warn('Поле уже активно');return;}
       if(!zeroCD&&e.energy<60){warn('Для поля нужно 60 энергии');return;}
-      const nearby=game.all.some(u=>u.team===me&&u.hp>0&&!u.illusion&&!u.build&&dist(u,e)<=FIELD_RADIUS&&
+      const nearby=game.all.some(u=>game.allied(u.team,me)&&u.hp>0&&!u.illusion&&!u.build&&dist(u,e)<=FIELD_RADIUS&&
         (u.hp<game.maxHP(u)||(u!==e&&u.energy<100)));
       if(!nearby){banner=null;setMode('field');return;}
     }
@@ -554,7 +591,10 @@ function actions(group){
   }
   if(e.kind==='drone'){
     const stop={sym:'hold',name:'Стоп',fn:()=>issue('idle',[e])};
-    return [stop,build,...(e.race===0?[support(e.repair?'Выкл.':'Ремонт'),skill('convert')]:[])];
+    const droneRepair={sym:'fix',name:e.repair?'Ремонт ▸':'Ремонт',color:LIME,fn:()=>{
+      repairPage=0;banner=null;setMode('repairList');
+    }};
+    return [stop,build,...(e.race===0?[droneRepair,skill('convert')]:[])];
   }
   if(e.kind==='nova')return [{sym:'target',name:e.cooldown>0?'Заряд · '+Math.ceil(e.cooldown)+' с':'Удар 150/50',color:RED,
     fn:()=>{if(e.cooldown>0)warn('Орудие перезаряжается');else setMode('strike');}}];
@@ -619,7 +659,7 @@ function actions(group){
         const err=issue('sense',[e]);if(err)warn(err);
       }}]:[]),
     ...(group.length===1&&e.kind==='cruiser'&&e.race===1?[make('escort')]:[]),
-    {sym:'target',name:'Штурм',color:RED,fn:assault},advance,patrol,hold,retreat
+    {sym:'target',name:'Штурм',color:RED,fn:assault},guard,patrol,hold,retreat
     ];
   }
   return [];
@@ -647,11 +687,12 @@ function bottomBar(){
   infoPanel(group,200+sl,y+5,iw-7);
   const options=actions(group), total=rt-qw-34-split;
   const gap=7, step=(total+gap)/options.length;
-  if(['build','hangar','tech','lab'].includes(mode))return;
+  if(['build','hangar','tech','lab','repairList'].includes(mode))return;
   if(mode||!options.length){
     const cr=game.s.creative||{},pt=cr.placeTeam||0,pr=validRace(cr.placeRace)?cr.placeRace:game.s.races[pt];
     const hint=mode==='creativePlace'?'Мгновенно · '+game.name(plan,pt,pr):
       mode==='cannon'?'Энергопушка':mode==='field'?'Поле лечения':mode==='repair'?'Ремонт':
+      mode==='guard'?'Охрана':
       mode==='dismantle'?'Разборка (15 с)':mode==='patrol'?'Патрулирование':
       mode==='skill'?skills[plan].name:mode==='strike'?(e?.kind==='hq'?'Ответный удар':'Удар «Новы» (150/50)'):
       mode==='place'?game.name(plan,me,e?.race??game.s.races[me]):mode==='rally'?'Точка сбора':mode==='advance'?'Наступление':
@@ -660,8 +701,9 @@ function bottomBar(){
       mode==='cannon'?'Коснитесь врага (вне радиуса — подойдёт сам)':
       mode==='dismantle'?'Коснитесь вражеского здания (15 с урона и ресурсов)':
       mode==='patrol'?'Коснитесь точки — отряд будет патрулировать туда и обратно':
+      mode==='guard'?'Коснитесь своего/союзного юнита или здания для охраны':
       mode==='field'?'Коснитесь союзника или точки на карте':
-      mode==='repair'?'Коснитесь повреждённого союзника или здания':
+      mode==='repair'?'Коснитесь повреждённого своего/союзного юнита или здания':
       mode==='skill'?skills[plan].desc+' · вне круга подойдёт сам':
       mode==='strike'?'Коснитесь видимого здания врага':mode==='place'?
       'Дрон подъедет к месту и начнёт строительство':
@@ -738,7 +780,7 @@ function modalView(){
   if(modal==='creative'){withPanelScale(742,472,creativeMenu);return;}
   if(['lan','join','lobby','connecting','netMenu','leave'].includes(modal)){
     hits=[];zone('shade',0,0,sw,sh,null);fill(0,0,sw,sh,'#020c1ccc');
-    withPanelScale(modal==='lobby'?732:596,modal==='lobby'?504:modal==='netMenu'?508:432,networkMenu);return;
+    withPanelScale(modal==='lobby'?732:596,modal==='lobby'?550:modal==='netMenu'?508:432,networkMenu);return;
   }
   const help=modal==='help';
   const w=help?624:500,h=help?432:modal==='pause'?508:390;
@@ -873,7 +915,13 @@ function modalView(){
     label(isCr?'Творческий пульт':'Включить творческий режим',x,t+400,18,GOLD,'center','Exo',316);
     action('new','Новая игра',t+455,()=>openModal('level'));
   }else{
-    label(lan.playing?'Победили · '+TEAM[game.s.winner]:modal==='win'?'Штаб противника уничтожен':'Ваш штаб уничтожен',x,t+128,20,WHITE,'center');
+    let winLine=modal==='win'?'Штаб противника уничтожен':'Ваш штаб уничтожен';
+    if(lan.playing&&game.s.winner>=0){
+      const winners=[];
+      for(let ti=0;ti<(game.s.players||0);ti++)if(game.allied(ti,game.s.winner))winners.push(TEAM[ti]);
+      winLine=(winners.length>1?'Победил союз · ':'Победили · ')+winners.join(' + ');
+    }
+    label(winLine,x,t+128,20,WHITE,'center','Exo',w-36);
     label('Время боя   '+timer(game.s.time),x,t+179,18,DIM,'center');
     label('Уничтожено целей   '+game.s.kills[me],x,t+209,18,DIM,'center');
     if(lan.playing){
@@ -1033,7 +1081,8 @@ function specialistBar(){
 function tacticsPopup(){
   if(!tacticsOpen||modal||spectating())return;
   const tac=game.tactics(me);
-  const x=250+safe.l,y=87,w=284,h=118;
+  const showRep=game.s.races[me]===0||game.all.some(u=>u.team===me&&u.kind==='drone'&&u.race===0&&!u.illusion&&u.hp>0);
+  const x=Math.min(sw-safe.r-290,(showRep?305:250)+safe.l),y=87,w=284,h=118;
   const apply=patch=>{
     const err=issue('tactics',[],{tactics:patch});
     if(err)warn(err);
@@ -1064,19 +1113,20 @@ function draw(){
   c.imageSmoothingEnabled=true;
   hits=[];
   paintWorld();topBar();bottomBar();
-  if(!['build','hangar','tech','lab'].includes(mode)&&!modal)specialistBar();
+  if(!['build','hangar','tech','lab','repairList'].includes(mode)&&!modal)specialistBar();
   tacticsPopup();
   if(mode==='build'&&!modal)withPanelScale(676,390,buildMenu);
   if(mode==='hangar'&&!modal)withPanelScale(718,406,hangarMenu);
   if(mode==='tech'&&!modal)withPanelScale(718,482,techMenu);
   if(mode==='lab'&&!modal)withPanelScale(718,482,labMenu);
+  if(mode==='repairList'&&!modal)withPanelScale(708,454,repairMenu);
   if(lan.playing&&game.s.paused&&!modal){
     const cx=safeCX(),pw=330;
     plate(cx-pw/2,58,pw,40,'#09182af2',GOLD,8,1.8);
     label('⏸ ПАУЗА'+(game.s.pausedBy>=0?' · '+TEAM[game.s.pausedBy]:''),cx-58,78,16,GOLD,'center','Russo',190);
     btn('lanResumePill',cx+46,63,110,30,()=>lan.togglePause(),LIME,true);
     label('Продолжить',cx+101,78,14,LIME,'center','Russo',100);
-  }else if(!['build','hangar','tech','lab'].includes(mode)&&banner&&banner.end>elapsed){
+  }else if(!['build','hangar','tech','lab','repairList'].includes(mode)&&banner&&banner.end>elapsed){
     const sl=safe.l,rt=sw-safe.r;
     const w=Math.min(Math.max(180,safeW()-365),Math.max(180,banner.text.length*8.4+38));
     const cx=Math.min(rt-w/2-8,Math.max(safeCX(),250+sl+w/2));
@@ -1103,6 +1153,70 @@ function dialogPanel(w,h,title){
   line(x-76,y,x+76,y,CYAN,3);
   label(title,x,y+32,23,WHITE,'center','Russo');
   return {x,y,l};
+}
+function repairMenu(){
+  const e=view()[0];
+  if(!e||e.kind!=='drone'||e.race!==0){clearMode();return;}
+  const w=700,h=446,{x,y,l}=dialogPanel(w,h,'ВЫБОР ОБЪЕКТА ДЛЯ РЕМОНТА');
+  const list=game.all.filter(u=>u!==e&&game.allied(u.team,me)&&u.hp>0&&!u.illusion&&!u.build&&!u.cloaked&&!u.buried&&u.hp<game.maxHP(u))
+    .sort((a,b)=>dist(e,a)-dist(e,b));
+  const perPage=8, pages=Math.max(1,Math.ceil(list.length/perPage));
+  repairPage=clamp(repairPage,0,pages-1);
+  const slice=list.slice(repairPage*perPage,(repairPage+1)*perPage);
+  label(list.length?'Выберите повреждённый объект — после полной починки дрон освободится':'Нет повреждённых своих или союзных объектов',
+    x,y+60,14.5,list.length?DIM:GOLD,'center','Exo',w-44);
+  if(!list.length){
+    glyph('fix',x,y+190,'#46647f',2.1);
+    label('Все объекты в полном порядке',x,y+250,18,WHITE,'center','Russo');
+  }else{
+    const cw=322,ch=68,gapX=14,gapY=10,startX=l+21,startY=y+78;
+    slice.forEach((u,i)=>{
+      const col=i%2,row=Math.floor(i/2);
+      const bx=startX+col*(cw+gapX),by=startY+row*(ch+gapY);
+      const maxHP=game.maxHP(u),curHP=Math.ceil(u.hp),pct=clamp(u.hp/maxHP,0,1);
+      const isAlly=u.team!==me, active=e.repair&&e.patient===u.id;
+      const tone=active?CYAN:isAlly?LIME:'';
+      btn('repItem-'+u.id,bx,by,cw,ch,()=>{
+        const err=issue('repairTarget',[e],{enemy:u.id});
+        if(err)warn(err);
+        else{
+          toast('Ремонт · '+game.name(u.kind,u.team,u.race)+(isAlly?' (Союзник)':''),LIME);
+          audio.play('move');
+          clearMode();
+        }
+      },tone,true);
+      iconSprite(u.kind,bx+32,by+34,42,u.race);
+      const nameStr=game.name(u.kind,u.team,u.race);
+      label(nameStr,bx+62,by+21,15.5,WHITE,'left','Russo',150);
+      if(isAlly){
+        plate(bx+cw-88,by+8,78,20,'#092619',LIME,4,1);
+        label('СОЮЗНИК',bx+cw-49,by+18,10.5,LIME,'center','Russo',70);
+      }else if(active){
+        plate(bx+cw-88,by+8,78,20,'#082538',CYAN,4,1);
+        label('ЧИНИТ',bx+cw-49,by+18,10.5,CYAN,'center','Russo',70);
+      }
+      fill(bx+62,by+35,cw-76,7,'#050e17');
+      fill(bx+62,by+35,(cw-76)*pct,7,pct>.5?LIME:pct>.25?GOLD:RED);
+      label(curHP+' / '+maxHP+' ОЗ',bx+62,by+54,13,pct>.5?LIME:pct>.25?GOLD:RED,'left','Exo',130);
+      label(Math.round(dist(e,u))+' м',bx+cw-12,by+54,12.5,DIM,'right','Exo',80);
+    });
+  }
+  const footY=y+h-56;
+  if(pages>1){
+    btn('repPrev',l+22,footY,42,40,()=>{repairPage=(repairPage-1+pages)%pages;},'',true);
+    label('‹',l+43,footY+20,22,CYAN,'center','Russo');
+    label((repairPage+1)+' / '+pages,l+88,footY+20,14,DIM,'center','Russo');
+    btn('repNext',l+114,footY,42,40,()=>{repairPage=(repairPage+1)%pages;},'',true);
+    label('›',l+135,footY+20,22,CYAN,'center','Russo');
+  }
+  if(e.repair){
+    btn('repStop',x-112,footY,148,40,()=>{issue('idle',[e]);clearMode();toast('Ремонт отменён',GOLD);},RED,true);
+    label('Отмена ремонта',x-38,footY+20,14.5,RED,'center','Russo',136);
+  }
+  btn('repOnMap',e.repair?x+46:x-142,footY,158,40,()=>{setMode('repair');},CYAN,true);
+  label('Указать на карте',e.repair?x+125:x-63,footY+20,14.5,CYAN,'center','Russo',146);
+  btn('repClose',l+w-132,footY,110,40,clearMode,'',true);
+  label('Закрыть',l+w-77,footY+20,15,WHITE,'center','Exo',96);
 }
 const mapTitle=a=>MAPS[a].name+' ×'+a;
 const nextArea=a=>a===4?1:a*2;

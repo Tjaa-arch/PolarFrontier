@@ -450,7 +450,7 @@ function baseAbilityCD(kind,race=0){
 }
 const STEP=1/25;
 class Match {
-  constructor(level=1, data, players=0, races=[],fieldArea=1,creative=false,botLevels=null,oreCaps=DEFAULT_ORE,startRes=null){
+  constructor(level=1, data, players=0, races=[],fieldArea=1,creative=false,botLevels=null,oreCaps=DEFAULT_ORE,startRes=null,allies=null){
     configureMap(data?data.players:players,data?data.area:fieldArea);
     const baseC=Array.isArray(startRes)&&Number.isFinite(Number(startRes[0]))?clamp(Math.round(Number(startRes[0])),0,99999):(creative?5000:DEFAULT_START[0]);
     const baseA=Array.isArray(startRes)&&Number.isFinite(Number(startRes[1]))?clamp(Math.round(Number(startRes[1])),0,99999):(creative?1500:DEFAULT_START[1]);
@@ -479,6 +479,9 @@ class Match {
     if(!Number.isInteger(this.s.guardSeed))this.s.guardSeed=Math.floor(Math.random()*4294967296);
     // Old 1.1 saves contained only the human faction.
     if(!this.s.races)this.s.races=Array.from({length:this.s.players||2},(_,i)=>validRace(races[i])?races[i]:0);
+    if(!Array.isArray(this.s.allies)||this.s.allies.length!==this.s.races.length){
+      this.s.allies=this.s.races.map((_,i)=>Array.isArray(allies)&&Number.isInteger(allies[i])&&allies[i]>=0&&allies[i]<4?allies[i]:i);
+    }
     if(!this.s.strikes)this.s.strikes=[];
     if(!this.s.bonuses)this.s.bonuses=makeBonuses();
     if(!this.s.tech)this.s.tech=this.s.races.map(()=>({}));
@@ -633,10 +636,19 @@ class Match {
     if(typeof patch.skipSpies==='boolean')t.skipSpies=patch.skipSpies;
     return '';
   }
+  allyOf(t){
+    return Array.isArray(this.s?.allies)&&Number.isInteger(this.s.allies[t])?this.s.allies[t]:t;
+  }
+  allied(a,b){
+    return a===b||this.allyOf(a)===this.allyOf(b);
+  }
+  hostile(a,b){
+    return !this.allied(a,b);
+  }
   isEngaged(e){
     if(!e||isBuilding(e)||e.hp<=0||!e.target)return false;
     const q=this.get(e.target);
-    if(!q||q.hp<=0||q.team===e.team||this.hidden(q,e.team))return false;
+    if(!q||q.hp<=0||this.allied(q.team,e.team)||this.hidden(q,e.team))return false;
     return dist(e,q)<=stats(e.kind,e.race).range+units[q.kind].r+18;
   }
   hasSkill(team,key,race=this.s.races[team]){
@@ -711,9 +723,9 @@ class Match {
   canAim(e,q,key){
     if(!e||e.buried||e.fearUntil>this.s.time||!q||q.hp<=0||q.illusion||!this.visible(q,e.team))return false;
     if(key==='illusion')return !q.build;
-    if(key==='blood')return q!==e&&!q.build&&q.team===e.team&&q.hp<this.maxHP(q);
+    if(key==='blood')return q!==e&&!q.build&&this.allied(q.team,e.team)&&q.hp<this.maxHP(q);
     if(isBuilding(q)||e===q)return false;
-    if(q.team===e.team)return false;
+    if(this.allied(q.team,e.team))return false;
     if(key==='jam')return true;
     if(['hypno','infect','convert'].includes(key)&&!CAPTURE_KINDS.includes(q.kind))return false;
     if(q.hypnosis||q.infection)return false;
@@ -827,7 +839,7 @@ class Match {
     this.emit('roar',e,{team:e.team},1.25);
     const affected=new Set();
     for(const u of this.all){
-      if(u.team===e.team||u.hp<=0||isBuilding(u))continue;
+      if(this.allied(u.team,e.team)||u.hp<=0||isBuilding(u))continue;
       const base=this.hq(u.team,u);
       if(!base)continue;
       if(!u.fearUntil){
@@ -880,7 +892,7 @@ class Match {
     if(e.skillCD>0)e.skillCD=e.skillCD<=dt+1e-7?0:e.skillCD-dt;
     if(e.converting){
       const q=this.get(e.converting.id);
-      if(!q||q.hp<=0||q.team===e.team||e.fearUntil>t||!this.canAim(e,q,'convert')||
+      if(!q||q.hp<=0||this.allied(q.team,e.team)||e.fearUntil>t||!this.canAim(e,q,'convert')||
          dist(e,q)>skills.convert.range+units[q.kind].r+52){
         delete e.converting;
         this.notify('Переделка не удалась','alarm',e.team);
@@ -895,7 +907,7 @@ class Match {
     }
     if(e.dismantle){
       const q=this.get(e.dismantle.id);
-      if(!q||q.hp<=0||q.team===e.team||!isBuilding(q)||e.fearUntil>t||
+      if(!q||q.hp<=0||this.allied(q.team,e.team)||!isBuilding(q)||e.fearUntil>t||
          dist(e,q)>DISMANTLE_RANGE+units[q.kind].r+28){
         delete e.dismantle;
       }else{
@@ -942,7 +954,7 @@ class Match {
     if(e.kind==='healer'&&e.race===1){
       if(e.fieldUntil>t){
         for(const u of this.all){
-          if(u.hp<=0||u.illusion||u.build||e.team!==u.team||dist(u,e)>FIELD_RADIUS)continue;
+          if(u.hp<=0||u.illusion||u.build||!this.allied(e.team,u.team)||dist(u,e)>FIELD_RADIUS)continue;
           u.hp=Math.min(this.maxHP(u),u.hp+14*dt);
           if(u!==e&&u.energy!==undefined)u.energy=Math.min(100,u.energy+5*dt);
         }
@@ -950,11 +962,21 @@ class Match {
     }
   }
   repairOne(e,dt){
-    const valid=u=>u&&u!==e&&u.team===e.team&&u.hp>0&&!u.illusion&&!u.cloaked&&!u.buried&&!u.build&&u.hp<this.maxHP(u);
+    const validExplicit=u=>u&&u!==e&&this.allied(u.team,e.team)&&u.hp>0&&!u.illusion&&!u.cloaked&&!u.buried&&!u.build&&u.hp<this.maxHP(u);
+    const validAuto=u=>u&&u!==e&&u.team===e.team&&u.hp>0&&!u.illusion&&!u.cloaked&&!u.buried&&!u.build&&u.hp<this.maxHP(u);
+    const singleTarget=e.kind==='drone'||Boolean(e.repairOnce);
     let u=this.get(e.patient);
-    if(!valid(u)){
+    if(singleTarget){
+      if(!validExplicit(u)){
+        const done=u&&u.hp>=this.maxHP(u);
+        e.repair=false;delete e.patient;delete e.repairOnce;
+        this.set(e,'idle');
+        if(done&&(!e.team||this.s.players))this.notify('Ремонт завершён · '+this.name(u.kind,u.team,u.race),'ready',e.team);
+        return;
+      }
+    }else if(!validAuto(u)){
       u=null;let best=Infinity;
-      for(const b of this.all)if(valid(b)){
+      for(const b of this.all)if(validAuto(b)){
         const d=dist(e,b);if(d<best){best=d;u=b;}
       }
       e.patient=u?.id;e.repath=0;e.trail=[];
@@ -965,11 +987,16 @@ class Match {
     if(e.cooldown>0)return;
     const heavy=e.kind==='healer';
     if(!this.spend(e.team,[heavy?3:2,0])){
-      e.repair=false;delete e.patient;
+      e.repair=false;delete e.patient;delete e.repairOnce;
       this.notify('Ремонт остановлен · мало кристаллов','alarm',e.team);return;
     }
     u.hp=Math.min(this.maxHP(u),u.hp+(heavy?18:12));
     e.cooldown=.5;this.skillFx(e,u,'repair');
+    if(singleTarget&&u.hp>=this.maxHP(u)){
+      e.repair=false;delete e.patient;delete e.repairOnce;
+      this.set(e,'idle');
+      if(!e.team||this.s.players)this.notify('Ремонт завершён · '+this.name(u.kind,u.team,u.race),'ready',e.team);
+    }
   }
   fleet(e){return this.all.filter(u=>u.parent===e.id&&u.hp>0);}
   hangar(e,dt){
@@ -985,10 +1012,11 @@ class Match {
     if(!leader||leader.hp<=0||leader.team!==e.team){e.hp=0;return;}
     const a=stats(e.kind,e.race);
     let enemy=this.get(leader.target);
-    if(!enemy||enemy.team===e.team||enemy.hp<=0||this.hidden(enemy,e.team)||enemy.infection?.team===e.team||dist(enemy,leader)>260){
+    if(!enemy||this.allied(enemy.team,e.team)||enemy.hp<=0||this.hidden(enemy,e.team)||
+       (enemy.infection&&this.allied(enemy.infection.team,e.team))||dist(enemy,leader)>260){
       enemy=null;
       let best=190;
-      for(const q of this.all)if(q.hp>0&&q.team!==e.team&&q.infection?.team!==e.team){
+      for(const q of this.all)if(q.hp>0&&!this.allied(q.team,e.team)&&!(q.infection&&this.allied(q.infection.team,e.team))){
         const d=dist(leader,q);if(d<best&&!this.hidden(q,e.team)){best=d;enemy=q;}
       }
     }
@@ -1216,7 +1244,7 @@ class Match {
     const lockErr=this.skillLockError(e.team,'dismantle',0);
     if(lockErr)return lockErr;
     if(q){
-      if(!isBuilding(q)||q.team===e.team||q.hp<=0||!this.visible(q,e.team))return 'Выберите вражеское здание';
+      if(!isBuilding(q)||this.allied(q.team,e.team)||q.hp<=0||!this.visible(q,e.team))return 'Выберите вражеское здание';
       const reach=DISMANTLE_RANGE+units[q.kind].r;
       if(dist(e,q)<=reach){
         this.set(e,'hold');
@@ -1229,7 +1257,7 @@ class Match {
       return '';
     }
     if(p){
-      const near=this.findCastTarget(e,p,u=>isBuilding(u)&&u.team!==e.team&&this.visible(u,e.team),95);
+      const near=this.findCastTarget(e,p,u=>isBuilding(u)&&!this.allied(u.team,e.team)&&this.visible(u,e.team),95);
       if(near)return this.orderDismantle(e,near,null);
       this.set(e,'idle');
       e.cast={type:'dismantle',id:0,x:p.x,y:p.y};
@@ -1278,14 +1306,14 @@ class Match {
     if(!zeroCD&&e.energy<100)return 'Для выстрела нужно 100 энергии';
     if(e.radar)e.radar=false;
     if(q){
-      if(q.team===e.team||q.hp<=0||!this.visible(q,e.team))return 'Выберите видимую цель врага';
+      if(this.allied(q.team,e.team)||q.hp<=0||!this.visible(q,e.team))return 'Выберите видимую цель врага';
       if(dist(e,q)<=CANNON_RANGE)return this.cannon(e,q);
       this.set(e,'idle');
       e.cast={type:'cannon',id:q.id,x:q.x,y:q.y};
       return '';
     }
     if(p){
-      const near=this.findCastTarget(e,p,u=>u.team!==e.team&&this.visible(u,e.team),84);
+      const near=this.findCastTarget(e,p,u=>!this.allied(u.team,e.team)&&this.visible(u,e.team),84);
       if(near){
         if(dist(e,near)<=CANNON_RANGE)return this.cannon(e,near);
         this.set(e,'idle');
@@ -1312,7 +1340,7 @@ class Match {
     if(!zeroCD&&e.energy<60)return 'Для поля нужно 60 энергии';
     if(e.radar)e.radar=false;
     if(!q&&!p)return this.support(e);
-    if(q&&q.team===e.team&&q.hp>0&&!q.illusion){
+    if(q&&this.allied(q.team,e.team)&&q.hp>0&&!q.illusion){
       if(dist(e,q)<=FIELD_RADIUS-14)return this.support(e);
       this.set(e,'idle');
       e.cast={type:'field',id:q.id,x:q.x,y:q.y};
@@ -1333,20 +1361,20 @@ class Match {
     }
     if(this.s.stock[e.team][0]<(e.kind==='healer'?3:2))return 'Мало кристаллов для ремонта';
     if(q){
-      if(q===e||q.team!==e.team||q.hp<=0||q.build||q.illusion||q.cloaked||q.buried)return 'Выберите своего бойца или готовое здание';
+      if(q===e||!this.allied(q.team,e.team)||q.hp<=0||q.build||q.illusion||q.cloaked||q.buried)return 'Выберите своего или союзного бойца либо здание';
       if(q.hp>=this.maxHP(q))return 'Объект не повреждён';
       this.set(e,'idle');
-      e.repair=true;e.patient=q.id;
+      e.repair=true;e.patient=q.id;e.repairOnce=true;
       return '';
     }
-    if(p){
+    if(p&&e.kind==='healer'){
       const reach=52;
       if(dist(e,p)<=reach){this.set(e,'idle');e.repair=true;return '';}
       this.set(e,'idle');
       e.cast={type:'repairSpot',x:p.x,y:p.y};
       return '';
     }
-    return 'Выберите цель для ремонта';
+    return 'Выберите повреждённый объект для ремонта';
   }
   findCastTarget(e,p,ok,radius=92){
     let best=null,bestD=radius;
@@ -1377,11 +1405,11 @@ class Match {
     }
     if(c.type==='dismantle'){
       let q=c.id?this.get(c.id):null;
-      if(q&&(q.hp<=0||q.team===e.team||!isBuilding(q))){delete e.cast;this.set(e,'idle');return;}
+      if(q&&(q.hp<=0||this.allied(q.team,e.team)||!isBuilding(q))){delete e.cast;this.set(e,'idle');return;}
       if(q&&!this.visible(q,e.team)){c.id=0;q=null;}
       if(!q){
         const p=point(c.x,c.y);
-        q=this.findCastTarget(e,p,u=>isBuilding(u)&&u.team!==e.team&&this.visible(u,e.team),110);
+        q=this.findCastTarget(e,p,u=>isBuilding(u)&&!this.allied(u.team,e.team)&&this.visible(u,e.team),110);
         if(q)c.id=q.id;
         else{
           if(dist(e,p)<=DISMANTLE_RANGE||this.walk(e,p,dt,DISMANTLE_RANGE-8)){
@@ -1425,7 +1453,7 @@ class Match {
     if(c.type==='field'){
       if(e.radar)e.radar=false;
       const q=c.id?this.get(c.id):null;
-      const dest=q&&q.hp>0&&q.team===e.team?q:point(c.x,c.y);
+      const dest=q&&q.hp>0&&this.allied(q.team,e.team)?q:point(c.x,c.y);
       c.x=dest.x;c.y=dest.y;
       if(dist(e,dest)<=FIELD_RADIUS-16||this.walk(e,dest,dt,FIELD_RADIUS-20)){
         delete e.cast;this.set(e,'idle');
@@ -1438,17 +1466,17 @@ class Match {
       if(!isTitan(e)||e.jammedUntil>this.s.time){delete e.cast;this.set(e,'idle');return;}
       if(e.radar)e.radar=false;
       let q=c.id?this.get(c.id):null;
-      if(q&&(q.hp<=0||q.team===e.team)){
+      if(q&&(q.hp<=0||this.allied(q.team,e.team))){
         delete e.cast;this.set(e,'idle');return;
       }
       if(q&&!this.visible(q,e.team)){c.id=0;q=null;}
       if(!q){
         const p=point(c.x,c.y);
-        q=this.findCastTarget(e,p,u=>u.team!==e.team&&this.visible(u,e.team),110);
+        q=this.findCastTarget(e,p,u=>!this.allied(u.team,e.team)&&this.visible(u,e.team),110);
         if(q)c.id=q.id;
         else{
           if(dist(e,p)<=CANNON_RANGE-12||this.walk(e,p,dt,CANNON_RANGE-18)){
-            const found=this.findCastTarget(e,p,u=>u.team!==e.team&&this.visible(u,e.team),125);
+            const found=this.findCastTarget(e,p,u=>!this.allied(u.team,e.team)&&this.visible(u,e.team),125);
             delete e.cast;this.set(e,'idle');
             if(found){const err=this.cannon(e,found);if(err)this.notify(err,'error',e.team);}
             else this.notify('В указанной точке нет врагов','error',e.team);
@@ -1505,10 +1533,10 @@ class Match {
     return isTitan(e)?RADAR_RADIUS:e.kind==='healer'&&e.race===1?260:0;
   }
   visible(e,t=me){
-    if(e.team===t||this.s.players&&this.s.removed.includes(t))return true;
+    if((e.team!==undefined&&this.allied(e.team,t))||this.s.players&&this.s.removed.includes(t))return true;
     const stealth=e.cloaked||e.buried;
     return this.all.some(b=>{
-      if(b.team!==t||b.hp<=0)return false;
+      if(!this.allied(b.team,t)||b.hp<=0)return false;
       const sensor=b.radar||b.senseUntil>this.s.time;
       if((stealth&&!sensor)||Math.abs(b.x-e.x)>320||Math.abs(b.y-e.y)>320*YS)return false;
       const d=dist(b,e);
@@ -1528,12 +1556,81 @@ class Match {
       else return;
     }
     delete e.cast;delete e.patrol;delete e.converting;delete e.dismantle;delete e.constructing;
+    delete e.guardId;delete e.repairOnce;
     if(e.repair){e.repair=false;delete e.patient;}
     if(order==='focus'&&e.cloaked)e.cloaked=false;
     if(order==='move')e.holdAssistUntil=this.s.time+3.5;
     e.goal=dest?point(dest.x,dest.y):null;
     e.order=order; e.target=target; e.trail=[]; e.repath=0;
     e.mine=-1; e.mining=0; e.pace=0;
+  }
+  orderGuard(group,vip){
+    if(!vip||vip.hp<=0||vip.illusion)return 'Цель недоступна';
+    const guards=group.filter(u=>u&&u.id!==vip.id&&!isBuilding(u)&&!u.build&&!u.parent&&!u.buried&&this.allied(u.team,vip.team));
+    if(!guards.length)return 'Выберите юнитов для охраны';
+    // Разрываем циклическую охрану, если сам VIP охранял кого-то из этой группы.
+    if(vip.guardId&&guards.some(u=>u.id===vip.guardId)){
+      delete vip.guardId;
+      if(vip.order==='guard')this.set(vip,'idle');
+    }
+    for(const u of guards){
+      this.set(u,'guard');
+      u.guardId=vip.id;
+    }
+    return '';
+  }
+  clearGuard(group){
+    for(const u of group){
+      if(!u)continue;
+      if(u.guardId||u.order==='guard'){
+        delete u.guardId;
+        if(u.order==='guard')this.set(u,'idle');
+      }
+    }
+    return '';
+  }
+  stepGuard(e,dt){
+    const vip=this.get(e.guardId);
+    if(!vip||vip.hp<=0||!this.allied(vip.team,e.team)){
+      delete e.guardId;this.set(e,'idle');return;
+    }
+    const a=stats(e.kind,e.race);
+    const leash=isBuilding(vip)?Math.max(210,units[vip.kind].r+170):200;
+    let target=null;
+    if(a.damage&&!e.cloaked&&!(e.jammedUntil>this.s.time)&&!e.illusion){
+      const cur=this.get(e.target);
+      if(cur&&cur.hp>0&&!this.allied(cur.team,e.team)&&!this.hidden(cur,e.team)&&
+         dist(cur,vip)<=leash+65&&dist(e,vip)<=leash+85){
+        target=cur;
+      }else{
+        let best=Infinity;
+        for(const other of this.all){
+          if(this.allied(other.team,e.team)||other.hp<=0||(other.infection&&this.allied(other.infection.team,e.team)))continue;
+          if(this.hidden(other,e.team))continue;
+          const dv=dist(other,vip), de=dist(e,other)-units[other.kind].r;
+          if(dv>leash&&de>a.range)continue;
+          let score=dv+(other.target===vip.id?-130:0)+(units[other.kind].damage?0:24);
+          if(score<best){best=score;target=other;}
+        }
+        e.target=target?target.id:0;
+      }
+    }else{
+      e.target=0;
+    }
+    if(target){
+      if(dist(e,target)<=a.range+units[target.kind].r){
+        if(e.cooldown<=0)this.shoot(e,target);
+      }else if(dist(e,vip)<=leash+65){
+        this.walk(e,target,dt,Math.max(12,a.range+units[target.kind].r-4));
+      }
+      return;
+    }
+    const ang=(e.id*2.39996)%TAU;
+    const rad=(isBuilding(vip)?units[vip.kind].r+36:units[vip.kind].r+30)+(e.id%3)*13;
+    const slot=point(clamp(vip.x+Math.cos(ang)*rad,40,W-40),clamp(vip.y+Math.sin(ang)*rad*YS,40,H-40));
+    if(dist(e,vip)>rad+24||(vip.moving&&dist(e,slot)>20)){
+      this.walk(e,slot,dt,15);
+    }
   }
   gather(e,index){
     this.set(e,'gather'); e.mine=index;
@@ -1633,9 +1730,12 @@ class Match {
       else if(u.team===team){this.transfer(u,u.hypnosis.team);delete u.hypnosis;}
     }
     for(const e of this.side(team))e.hp=0;
-    if(s.removed.length===s.players-1){
-      s.winner=basePos.findIndex((_,t)=>!s.removed.includes(t));
-      s.result=s.winner===me?'win':'lose';
+    const alive=[];
+    for(let i=0;i<s.players;i++)if(!s.removed.includes(i))alive.push(i);
+    const aliveAllies=new Set(alive.map(i=>this.allyOf(i)));
+    if(aliveAllies.size<=1&&alive.length>0){
+      s.winner=alive[0];
+      s.result=this.allied(me,s.winner)?'win':'lose';
     }
   }
   removeDead(){
@@ -1734,7 +1834,7 @@ class Match {
     if(e.radar)return 'Сначала выключите радар';
     const zeroCD=this.isCreative(e.team)&&this.abilityCD(e,25,25)<=.05;
     if(!zeroCD&&e.energy<100)return 'Для выстрела нужно 100 энергии';
-    if(!target||target.team===e.team||target.hp<=0||!this.visible(target,e.team))return 'Выберите видимую цель врага';
+    if(!target||this.allied(target.team,e.team)||target.hp<=0||!this.visible(target,e.team))return 'Выберите видимую цель врага';
     if(dist(e,target)>CANNON_RANGE)return 'Цель за пределами дальности';
     this.set(e,'hold');e.energy=zeroCD?100:0;e.dir=heading(e,target);
     e.charge={id:target.id,at:this.s.time+(zeroCD?.35:CANNON_DELAY)};
@@ -1758,7 +1858,7 @@ class Match {
   }
   fireCannon(e){
     const q=this.get(e.charge.id);
-    if(!q||q.team===e.team||q.hp<=0||e.jammedUntil>this.s.time||
+    if(!q||this.allied(q.team,e.team)||q.hp<=0||e.jammedUntil>this.s.time||
        dist(e,q)>CANNON_RANGE||!this.visible(q,e.team)){
       this.cancelCharge(e);this.notify('Энергопушка · заряд сорван','alarm',e.team);return;
     }
@@ -1792,7 +1892,7 @@ class Match {
     const lockErr=this.skillLockError(b.team,'pulse',1);
     if(lockErr)return lockErr;
     if(b.cooldown>0)return 'Импульс заряжается';
-    for(const e of this.all)if(e.team===b.team&&this.armor(e)&&dist(e,b)<=PULSE_RADIUS)e.shield=this.armor(e);
+    for(const e of this.all)if(this.allied(e.team,b.team)&&this.armor(e)&&dist(e,b)<=PULSE_RADIUS)e.shield=this.armor(e);
     b.cooldown=this.abilityCD(b,35,35);
     this.emit('pulse',b,{team:b.team},.88);
     return '';
@@ -1801,7 +1901,7 @@ class Match {
     const counter=b.kind==='hq'&&b.race===0&&b.guard&&b.capturedNova;
     if((!counter&&b.kind!=='nova')||b.build||b.illusion||b.hp<=0)return 'Орудие не готово';
     if(b.cooldown>0)return 'Перезарядка · '+Math.ceil(b.cooldown)+' с';
-    if(!target||target.team===b.team||!isBuilding(target)||target.hp<=0)return 'Выберите вражеское здание';
+    if(!target||this.allied(target.team,b.team)||!isBuilding(target)||target.hp<=0)return 'Выберите вражеское здание';
     if(!this.visible(target,b.team))return 'Сначала разведайте цель';
     if(this.s.strikes.some(s=>s.id===target.id))return 'Цель уже под ударом';
     if(!counter){
@@ -1900,7 +2000,7 @@ class Match {
     const pending=[];
     for(const s of this.s.strikes){
       const b=this.get(s.from), victim=this.get(s.id);
-      if(!b||!victim||b.hp<=0||victim.hp<=0)continue;
+      if(!b||!victim||b.hp<=0||victim.hp<=0||this.allied(victim.team,s.team))continue;
       if(this.s.time+1e-7<s.at){pending.push(s);continue;}
       let damage=this.blastDamage(victim,victim,s.team);
       const guarded=victim.kind==='hq'&&victim.guard&&!victim.illusion&&!victim.build;
@@ -1911,7 +2011,7 @@ class Match {
       this.emit('nova',victim,{team:s.team,race:b.race},1.85);
       const direct=guarded&&victim.race!==0?this.guardStrike(victim,b,damage):damage;
       for(const unit of this.all){
-        if(!isBuilding(unit)&&unit.hp>0&&dist(unit,victim)<=NOVA_RADIUS){
+        if(!isBuilding(unit)&&unit.hp>0&&!this.allied(unit.team,s.team)&&dist(unit,victim)<=NOVA_RADIUS){
           this.hit(unit,this.blastDamage(unit,victim,s.team));
           if(unit.hp<=0)this.destroy(b,unit);
         }
@@ -1955,7 +2055,7 @@ class Match {
     }
   }
   destroy(e,enemy){
-    if(!enemy.illusion&&enemy.team!==e.team){
+    if(!enemy.illusion&&!this.allied(enemy.team,e.team)){
       this.s.kills[e.team]++;
       // Люмены — Сифон материи: утилизация уничтоженного врага в ресурсы + восстановление щитов.
       if(e.race===1&&this.hasSkill(e.team,'siphon',1)){
@@ -2018,7 +2118,7 @@ class Match {
     const prevHP=enemy.hp;
     this.hit(enemy,amount,ty);
     // Хитары — Грабёж: конвертация урона зданиям в ~50% их стоимости.
-    if(isBuilding(enemy)&&!enemy.illusion&&e.race===2&&e.team!==enemy.team&&this.hasSkill(e.team,'plunder',2)){
+    if(isBuilding(enemy)&&!enemy.illusion&&e.race===2&&!this.allied(e.team,enemy.team)&&this.hasSkill(e.team,'plunder',2)){
       const dealt=Math.max(0,prevHP-Math.max(0,enemy.hp));
       const ratio=dealt/Math.max(1,this.maxHP(enemy));
       const cost=stats(enemy.kind,enemy.race).cost;
@@ -2036,10 +2136,10 @@ class Match {
       this.notify('База под огнём!','alarm');this.s.alert=this.s.time+9;this.alarm=2;
     }
     // Если союзного юнита атакуют в пределах видимости других своих свободных боевых машин поблизости — они приходят на помощь.
-    if(!isBuilding(enemy)&&!enemy.illusion&&e.team!==enemy.team&&enemy.hp>0){
+    if(!isBuilding(enemy)&&!enemy.illusion&&!this.allied(e.team,enemy.team)&&enemy.hp>0){
       const canSeeAttacker=!this.hidden(e,enemy.team);
       for(const ally of this.all){
-        if(ally===enemy||ally.team!==enemy.team||ally.hp<=0||!units[ally.kind].damage||isBuilding(ally)||ally.illusion||ally.parent)continue;
+        if(ally===enemy||!this.allied(ally.team,enemy.team)||ally.hp<=0||!units[ally.kind].damage||isBuilding(ally)||ally.illusion||ally.parent)continue;
         if(ally.cloaked||ally.buried||ally.fearUntil>this.s.time||ally.charge||ally.holdAssistUntil>this.s.time)continue;
         if(ally.order!=='idle'||ally.goal||ally.patrol||ally.cast||ally.target)continue;
         const vis=stats(ally.kind,ally.race).vision+35;
@@ -2056,6 +2156,7 @@ class Match {
   fight(e,dt){
     if(e.buried)return;
     if(e.charge){this.fireCannon(e);return;}
+    if(e.order==='guard'){this.stepGuard(e,dt);return;}
     const a=stats(e.kind,e.race);
     if(e.illusion||e.jammedUntil>this.s.time){
       if(e.goal&&this.walk(e,e.goal,dt,5))this.set(e,'idle');
@@ -2070,7 +2171,7 @@ class Match {
       return;
     }
     let target=this.get(e.target);
-    if(target&&target.team===e.team){this.set(e,'idle');target=null;}
+    if(target&&this.allied(target.team,e.team)){this.set(e,'idle');target=null;}
     if(e.order==='focus'&&target&&!this.visible(target,e.team)){
       this.set(e,'advance',e.goal);target=null;
     }
@@ -2091,7 +2192,7 @@ class Match {
       target=null;
       let best=Infinity;
       for(const other of this.all){
-        if(other.team===e.team||other.hp<=0||other.infection?.team===e.team)continue;
+        if(this.allied(other.team,e.team)||other.hp<=0||(other.infection&&this.allied(other.infection.team,e.team)))continue;
         if(Math.abs(other.x-e.x)>reach+52||Math.abs(other.y-e.y)>reach+52)continue;
         const d=dist(e,other)-units[other.kind].r;
         if(d>reach||this.hidden(other,e.team))continue;
@@ -2161,7 +2262,7 @@ class Match {
   botExpand(bt,brain,workers,base){
     const t=this.s.time;
     if(!brain.site){
-      const enemyHQs=this.buildings.filter(b=>b.team!==bt&&b.kind==='hq'&&!b.illusion&&b.hp>0);
+      const enemyHQs=this.buildings.filter(b=>!this.allied(b.team,bt)&&b.kind==='hq'&&!b.illusion&&b.hp>0);
       const node=ore.filter(o=>!o.type&&dist(o,base)>310&&enemyHQs.every(eh=>dist(o,base)<dist(o,eh))&&
         !this.nav.mask[gridIndex(o)]&&!lakeAt(o.x,o.y,35,'lava')).sort((a,b)=>dist(a,base)-dist(b,base))[0];
       const worker=node&&workers.find(e=>!e.repair&&!e.hypnosis&&ore[e.mine]?.type===0);
@@ -2288,16 +2389,16 @@ class Match {
       if(e.kind==='cruiser'&&e.race===1&&e.queue.length<2)this.produce(e,'escort');
       if(!e.skillCD&&((e.kind==='spy'&&e.energy>=40)||(e.kind==='drone'&&!e.race&&l>=2))){
         const key=e.kind==='drone'?'convert':['jam','hypno','infect'][e.race];
-        const q=threats.find(b=>b.team!==bt&&!(b.jammedUntil>t)&&this.canAim(e,b,key)&&dist(e,b)<skills[key].range);
+        const q=threats.find(b=>!this.allied(b.team,bt)&&!(b.jammedUntil>t)&&this.canAim(e,b,key)&&dist(e,b)<skills[key].range);
         if(q)this.useSkill(e,key,q);
       }
       if((e.kind==='nova'&&!e.cooldown)||(e.kind==='hq'&&e.capturedNova)){
-        const buildings=seen.filter(b=>isBuilding(b)&&!own.some(u=>!isBuilding(u)&&dist(u,b)<=NOVA_RADIUS));
+        const buildings=seen.filter(b=>isBuilding(b)&&!this.allied(b.team,bt)&&!this.all.some(u=>!isBuilding(u)&&this.allied(u.team,bt)&&dist(u,b)<=NOVA_RADIUS));
         const q=buildings.find(b=>b.kind==='hq')||buildings.find(b=>b.kind==='nova')||buildings[0];
         if(q)this.launch(e,q);
       }
       if(l>=2&&isArmy(e)&&!e.cloaked&&e.order!=='move'&&units[e.kind].damage){
-        const q=threats.find(b=>b.team!==bt&&b.infection?.team!==bt&&dist(e,b)<=stats(e.kind,e.race).range+units[b.kind].r);
+        const q=threats.find(b=>!this.allied(b.team,bt)&&!(b.infection&&this.allied(b.infection.team,bt))&&dist(e,b)<=stats(e.kind,e.race).range+units[b.kind].r);
         if(q&&q.id!==e.target)this.set(e,'focus',q,q.id);
       }
     }
@@ -2319,14 +2420,14 @@ class Match {
     const own=this.side(bt).filter(e=>e.hp>0&&!e.illusion),army=own.filter(e=>isArmy(e)&&!(e.fearUntil>t));
     const home=this.hq(bt);
     if(!home)return;
-    const enemyHQs=this.buildings.filter(b=>b.team!==bt&&b.kind==='hq'&&!b.illusion&&!b.build&&b.hp>0);
+    const enemyHQs=this.buildings.filter(b=>!this.allied(b.team,bt)&&b.kind==='hq'&&!b.illusion&&!b.build&&b.hp>0);
     if(!enemyHQs.length)return;
     enemyHQs.sort((a,b)=>dist(home,a)-dist(home,b));
     const target=enemyHQs[0];
-    const seen=this.all.filter(u=>u.team!==bt&&u.hp>0&&this.visible(u,bt));
+    const seen=this.all.filter(u=>!this.allied(u.team,bt)&&u.hp>0&&this.visible(u,bt));
     if(l)this.botTactics(bt,l,own,army,seen);
     const bases=own.filter(isBuilding);
-    const danger=l&&seen.find(u=>u.team!==bt&&u.infection?.team!==bt&&units[u.kind].damage&&bases.some(b=>dist(b,u)<300));
+    const danger=l&&seen.find(u=>!this.allied(u.team,bt)&&!(u.infection&&this.allied(u.infection.team,bt))&&units[u.kind].damage&&bases.some(b=>dist(b,u)<300));
     const aiDue=s.players?brain.ai:s.ai;
     if(t>=aiDue){
       const nextAi=t+[22,5,3,2][l];
@@ -2336,7 +2437,7 @@ class Match {
     if(l>=2&&t>=12){
       const scout=this.get(brain.scout);
       if(scout&&scout.team===bt){
-        if(danger||seen.some(u=>u.team!==bt&&dist(scout,u)<205)||!scout.goal||t>brain.turn){
+        if(danger||seen.some(u=>!this.allied(u.team,bt)&&dist(scout,u)<205)||!scout.goal||t>brain.turn){
           const sx=(bt===1||bt===3)?-128:128;
           const sy=(mapSize===3?(bt===2?-70:70):(bt===1||bt===2)?70:-70);
           this.set(scout,'move',point(clamp(home.x+sx,35,W-35),clamp(home.y+sy,35,H-35)));
@@ -2485,6 +2586,7 @@ class Match {
       else if(!a.building){
         if(e.repair)this.repairOne(e,dt);
         else if(e.kind==='drone'&&e.order==='gather')this.mine(e,dt);
+        else if(e.order==='guard')this.stepGuard(e,dt);
         else if(e.order==='patrol'&&e.patrol){
           const dest=e.patrol.toB?e.patrol.b:e.patrol.a;
           if(this.walk(e,dest,dt,10)){

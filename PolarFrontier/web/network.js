@@ -2,8 +2,9 @@
 // The native apps provide a LAN-only TCP transport. Only the room owner runs the simulation.
 const bridge=window.PolarLAN;
 const PAINT=['#65c3ff','#ff756b','#eb9aff','#ffcb57'], TEAM=['Синие','Красные','Фиолетовые','Жёлтые'];
+const ALLY_COLS=['#58eeff','#ff756b','#70f7a4','#ffca65'];
 const spectating=()=>game.s.players&&game.s.removed.includes(me);
-const enemyBases=()=>game.buildings.filter(b=>b.team!==me&&b.kind==='hq'&&!b.illusion&&!b.build&&b.hp>0);
+const enemyBases=()=>game.buildings.filter(b=>!game.allied(b.team,me)&&b.kind==='hq'&&!b.illusion&&!b.build&&b.hp>0);
 function objective(){
   const bases=enemyBases();
   return bases.find(b=>b.id===lan.target)||bases[0]||game.hq(me);
@@ -62,12 +63,14 @@ function applyOrder(t,o){
     game.gather(e,o.node);return '';
   }
   if(o.cmd==='idle'&&e.kind==='drone'){game.set(e,'idle');return '';}
+  if(o.cmd==='clearGuard'){return game.clearGuard(group);}
+  if(o.cmd==='guard'){return game.orderGuard(group,game.get(o.enemy));}
   const movers=group.filter(b=>!isBuilding(b)&&!b.build&&!b.parent);
   if(!movers.length)return err;
   if(o.cmd==='hold'){game.command(movers,'hold');return '';}
   if(!placed||!['advance','move','focus','patrol'].includes(o.cmd))return err;
   const other=game.get(o.enemy);
-  if(o.cmd==='focus'&&(!other||other.team===t||!game.visible(other,t)))return 'Цель пропала из вида';
+  if(o.cmd==='focus'&&(!other||game.allied(other.team,t)||!game.visible(other,t)))return 'Цель пропала из вида';
   game.command(movers,o.cmd,p,o.cmd==='focus'?other.id:0);return '';
 }
 function issue(cmd,group,values={}){
@@ -91,10 +94,10 @@ const lan={
   screen(name){modal=name;lastView='';clearMode();banner=null;},
   makeSeats(hostRace=0){
     return [
-      {type:'human',id:0,race:validRace(hostRace)?hostRace:0,level:1},
-      {type:'empty',id:-1,race:(hostRace+1)%3,level:1},
-      {type:'empty',id:-1,race:(hostRace+2)%3,level:1},
-      {type:'empty',id:-1,race:validRace(hostRace)?hostRace:0,level:2}
+      {type:'human',id:0,race:validRace(hostRace)?hostRace:0,level:1,ally:0},
+      {type:'empty',id:-1,race:(hostRace+1)%3,level:1,ally:1},
+      {type:'empty',id:-1,race:(hostRace+2)%3,level:1,ally:2},
+      {type:'empty',id:-1,race:validRace(hostRace)?hostRace:0,level:2,ally:3}
     ];
   },
   activeSeats(){
@@ -166,9 +169,15 @@ const lan={
       this.send(0,{op:'pause',on:next});
     }
   },
+  enoughAlliances(){
+    const list=this.activeSeats();
+    if(list.length<2)return false;
+    const set=new Set(list.map((s,i)=>Number.isInteger(s.ally)&&s.ally>=0&&s.ally<4?s.ally:i));
+    return set.size>=2;
+  },
   ready(){
     const list=this.activeSeats();
-    return this.role==='host'&&list.length>=2&&list.length<=4&&list.every(s=>
+    return this.role==='host'&&list.length>=2&&list.length<=4&&this.enoughAlliances()&&list.every(s=>
       validRace(s.race)&&(s.type!=='bot'||(Number.isInteger(s.level)&&s.level>=0&&s.level<LEVELS.length)));
   },
   start(){
@@ -176,10 +185,11 @@ const lan={
     const list=this.activeSeats();
     this.slots=list.map(s=>s.type==='human'?s.id:-1);
     const races=list.map(s=>s.race);
+    const allies=list.map((s,i)=>Number.isInteger(s.ally)&&s.ally>=0&&s.ally<4?s.ally:i);
     const botLevels={};
     list.forEach((s,ti)=>{if(s.type==='bot')botLevels[ti]=s.level;});
     bridge.lock();
-    this.begin(0,new Match(1,null,list.length,races,this.area,false,botLevels,this.ore,this.startRes));
+    this.begin(0,new Match(1,null,list.length,races,this.area,false,botLevels,this.ore,this.startRes,allies));
     this.broadcast();
   },
   begin(t,match){
@@ -232,7 +242,8 @@ const lan={
        Number.isInteger(b.mine)&&b.mine>=-1&&b.mine<maxMines&&
        Array.isArray(b.queue)&&b.queue.length<=(b.kind==='cruiser'?10:5)&&b.queue.every(k=>catalog(b.kind,b.race).includes(k))))throw Error('body');
     if(s.winner>=0&&!s.removed.length)throw Error('result');
-    s.result=s.winner<0?null:t===s.winner?'win':'lose';
+    const alliedWin=(a,b)=>a===b||(Array.isArray(s.allies)&&s.allies[a]===s.allies[b]);
+    s.result=s.winner<0?null:alliedWin(t,s.winner)?'win':'lose';
     if(!this.playing){
       this.slots=m.slots;this.begin(t,new Match(1,s));
     }else{
@@ -287,7 +298,7 @@ const lan={
           for(let i=this.seats.length-1;i>=1;i--)if(this.seats[i].type==='bot'){idx=i;break;}
         }
         if(idx<0){this.send(ev.id,{op:'full'});return;}
-        this.seats[idx]={type:'human',id:ev.id,race:0,level:this.seats[idx].level??1};
+        this.seats[idx]={type:'human',id:ev.id,race:0,level:this.seats[idx].level??1,ally:this.seats[idx].ally??idx};
       }
       this.room();return;
     }
@@ -295,7 +306,7 @@ const lan={
       if(!this.playing){
         const idx=this.seats.findIndex(s=>s.type==='human'&&s.id===ev.id);
         if(idx>=1){
-          this.seats[idx]={type:'empty',id:-1,race:idx%3,level:1};
+          this.seats[idx]={type:'empty',id:-1,race:idx%3,level:1,ally:idx};
           this.room();
         }
         return;
@@ -315,6 +326,11 @@ const lan={
       if(!this.playing&&m.op==='race'&&validRace(m.race)){
         const seat=this.seats.find(s=>s.type==='human'&&s.id===ev.id);
         if(seat){seat.race=m.race;this.room();}
+        return;
+      }
+      if(!this.playing&&m.op==='ally'&&Number.isInteger(m.ally)&&m.ally>=0&&m.ally<4){
+        const seat=this.seats.find(s=>s.type==='human'&&s.id===ev.id);
+        if(seat){seat.ally=m.ally;this.room();}
         return;
       }
       const t=this.slots.indexOf(ev.id);
@@ -337,8 +353,9 @@ const lan={
         const type=i===0?'human':['human','bot','empty'].includes(s?.type)?s.type:'empty';
         const race=validRace(s?.race)?s.race:i%3;
         const level=Number.isInteger(s?.level)&&s.level>=0&&s.level<LEVELS.length?s.level:1;
+        const ally=Number.isInteger(s?.ally)&&s.ally>=0&&s.ally<4?s.ally:i;
         const id=Number.isInteger(s?.id)?s.id:-1;
-        return {type,id,race,level};
+        return {type,id,race,level,ally};
       });
       this.area=validArea(m.area)?m.area:1;
       if(Array.isArray(m.ore)&&m.ore.length===2)this.ore=[clamp(Math.round(Number(m.ore[0])||4000),1000,50000),clamp(Math.round(Number(m.ore[1])||2000),1000,50000)];
@@ -368,7 +385,7 @@ function lanKey(key){
 }
 function networkMenu(){
   const isLobby=modal==='lobby';
-  const w=isLobby?724:588,h=isLobby?496:modal==='netMenu'?500:424;
+  const w=isLobby?724:588,h=isLobby?542:modal==='netMenu'?500:424;
   const x=sw/2,t=sh/2-h/2,l=x-w/2;
   if(!panelTx){
     hits=[];zone('shade',0,0,sw,sh,null);
@@ -423,9 +440,9 @@ function networkMenu(){
     label(lan.ip||'Подключение…',l+165,t+69,20,WHITE,'left','Russo',260);
     label('Участников: '+count+' / 4',l+w-32,t+69,15,CYAN,'right','Russo',170);
 
-    const cw=163,ch=222,top=t+98;
+    const cw=163,ch=256,top=t+94;
     for(let i=0;i<4;i++){
-      const seat=seats[i]||{type:'empty',id:-1,race:i%3,level:1};
+      const seat=seats[i]||{type:'empty',id:-1,race:i%3,level:1,ally:i};
       const activeIdx=(seat.type==='human'||seat.type==='bot')?activeList.indexOf(seat):-1;
       const col=activeIdx>=0?PAINT[activeIdx]:'#46607b';
       const cardL=l+18+i*175,cx=cardL+cw/2;
@@ -434,22 +451,24 @@ function networkMenu(){
       if(activeIdx>=0){
         const race=validRace(seat.race)?seat.race:0;
         const level=Number.isInteger(seat.level)&&seat.level>=0&&seat.level<LEVELS.length?seat.level:1;
+        const ally=Number.isInteger(seat.ally)&&seat.ally>=0&&seat.ally<4?seat.ally:i;
+        const allyCol=ALLY_COLS[ally];
         const canRemoveBot=host&&seat.type==='bot';
-        label(TEAM[activeIdx],canRemoveBot?cardL+12:cx,top+20,16,col,canRemoveBot?'left':'center','Russo',canRemoveBot?112:145);
+        label(TEAM[activeIdx],canRemoveBot?cardL+12:cx,top+19,16,col,canRemoveBot?'left':'center','Russo',canRemoveBot?112:145);
         if(canRemoveBot){
-          btn('rmBot'+i,cardL+cw-33,top+5,28,27,()=>{
+          btn('rmBot'+i,cardL+cw-33,top+4,28,27,()=>{
             seat.type='empty';seat.id=-1;lan.room();
           },RED,true);
-          glyph('close',cardL+cw-19,top+18.5,RED,.65);
+          glyph('close',cardL+cw-19,top+17.5,RED,.65);
         }
         const roleTxt=seat.type==='bot'?'ИИ · Бот':(i===0?'Ведущий':'Игрок')+(self?' · Вы':'');
-        label(roleTxt,cx,top+41,13.5,seat.type==='bot'?GOLD:self?CYAN:DIM,'center','Exo',145);
-        glow(cx,top+85,34,col,.16);
-        imageUnit('tank',activeIdx,7,cx,top+85,1.36,race);
+        label(roleTxt,cx,top+39,13,seat.type==='bot'?GOLD:self?CYAN:DIM,'center','Exo',145);
+        glow(cx,top+80,32,col,.16);
+        imageUnit('tank',activeIdx,7,cx,top+80,1.3,race);
 
         const canEditRace=self||(host&&seat.type==='bot');
         if(canEditRace){
-          btn('seatRace'+i,cardL+9,top+125,145,36,()=>{
+          btn('seatRace'+i,cardL+9,top+118,145,35,()=>{
             const next=(race+1)%3;
             if(host){
               seat.race=next;
@@ -460,86 +479,111 @@ function networkMenu(){
               lan.send(0,{op:'race',race:next});
             }
           },'',true);
-          label(RACES[race].name,cx-5,top+143,15,RACES[race].color,'center','Russo',116);
-          label('›',cardL+142,top+143,17,CYAN,'center');
+          label(RACES[race].name,cx-5,top+135.5,14.5,RACES[race].color,'center','Russo',116);
+          label('›',cardL+142,top+135.5,17,CYAN,'center');
         }else{
-          plate(cardL+9,top+125,145,36,'#061220','#294158',5);
-          label(RACES[race].name,cx,top+143,15,RACES[race].color,'center','Russo',132);
+          plate(cardL+9,top+118,145,35,'#061220','#294158',5);
+          label(RACES[race].name,cx,top+135.5,14.5,RACES[race].color,'center','Russo',132);
         }
 
         if(seat.type==='bot'){
           if(host){
-            btn('seatDiff'+i,cardL+9,top+170,145,41,()=>{
+            btn('seatDiff'+i,cardL+9,top+160,145,39,()=>{
               seat.level=(level+1)%LEVELS.length;lan.room();
             },'',true);
-            diffLabel(level,cx-5,top+190.5,14.5,WHITE,'center',118);
-            label('›',cardL+142,top+190,17,CYAN,'center');
+            diffLabel(level,cx-5,top+179.5,14,WHITE,'center',118);
+            label('›',cardL+142,top+179.5,17,CYAN,'center');
           }else{
-            plate(cardL+9,top+170,145,41,'#061220','#294158',5);
-            diffLabel(level,cx,top+190.5,14.5,WHITE,'center',132);
+            plate(cardL+9,top+160,145,39,'#061220','#294158',5);
+            diffLabel(level,cx,top+179.5,14,WHITE,'center',132);
           }
         }else{
-          plate(cardL+9,top+170,145,41,'#061220','#243e54',5);
-          label('Человек · Wi-Fi',cx,top+190.5,13.5,LIME,'center','Exo',132);
+          plate(cardL+9,top+160,145,39,'#061220','#243e54',5);
+          label('Человек · Wi-Fi',cx,top+179.5,13,LIME,'center','Exo',132);
+        }
+
+        // Выбор союза (игрок+игрок, игрок+бот, бот+бот)
+        const canEditAlly=host||self;
+        if(canEditAlly){
+          btn('seatAlly'+i,cardL+9,top+207,145,39,()=>{
+            const next=(ally+1)%4;
+            if(host){seat.ally=next;lan.room();}
+            else lan.send(0,{op:'ally',ally:next});
+          },allyCol,true);
+          label('Союз '+(ally+1),cx-5,top+226.5,14.5,allyCol,'center','Russo',118);
+          label('›',cardL+142,top+226.5,17,allyCol,'center');
+        }else{
+          plate(cardL+9,top+207,145,39,'#061220',allyCol,5);
+          label('Союз '+(ally+1),cx,top+226.5,14.5,allyCol,'center','Russo',132);
         }
       }else{
         label('Слот '+(i+1),cx,top+22,15.5,'#6f8ca8','center','Russo');
-        glyph('fix',cx,top+75,'#4b6683',.82);
-        label('Свободно',cx,top+109,16,DIM,'center');
-        label('Ждём игрока Wi-Fi',cx,top+133,12.5,'#6c87a1','center','Exo',145);
+        glyph('fix',cx,top+82,'#4b6683',.82);
+        label('Свободно',cx,top+120,16,DIM,'center');
+        label('Ждём игрока Wi-Fi',cx,top+145,12.5,'#6c87a1','center','Exo',145);
         if(host){
-          btn('addBot'+i,cardL+9,top+163,145,48,()=>{
+          btn('addBot'+i,cardL+9,top+196,145,48,()=>{
             seat.type='bot';seat.id=-1;
             if(!validRace(seat.race))seat.race=i%3;
             if(!Number.isInteger(seat.level)||seat.level<0||seat.level>=LEVELS.length)seat.level=1;
+            if(!Number.isInteger(seat.ally)||seat.ally<0||seat.ally>=4)seat.ally=i;
             lan.room();
           },CYAN,true);
-          label('+ Бот (ИИ)',cx,top+187,15.5,CYAN,'center','Russo',132);
+          label('+ Бот (ИИ)',cx,top+220,15.5,CYAN,'center','Russo',132);
         }else{
-          label('или бота от ведущего',cx,top+153,12.5,'#6c87a1','center','Exo',145);
+          label('или бота от ведущего',cx,top+168,12.5,'#6c87a1','center','Exo',145);
         }
       }
     }
     if(host){
-      button('lanArea','Карта · '+mapTitle(lan.area)+' ›',-168,350,250,42,()=>{
+      button('lanArea','Карта · '+mapTitle(lan.area)+' ›',-168,384,250,40,()=>{
         lan.area=nextArea(lan.area);lan.room();
       },CYAN);
       const stepOre=(idx,d)=>{lan.ore[idx]=clamp((lan.ore[idx]||DEFAULT_ORE[idx])+d,1000,50000);lan.room();};
-      btn('lanOreC-',x-34,t+329,34,42,()=>stepOre(0,-1000),'',true);label('−',x-17,t+350,20,CYAN,'center','Russo');
-      plate(x+2,t+329,92,42,'#071525','#395c78',6);
-      gem(0,x+18,t+350,.76);label(String(lan.ore[0]),x+31,t+350,14.5,CYAN,'left','Russo',58);
-      btn('lanOreC+',x+96,t+329,34,42,()=>stepOre(0,1000),'',true);label('+',x+113,t+350,20,CYAN,'center','Russo');
+      btn('lanOreC-',x-34,t+364,34,40,()=>stepOre(0,-1000),'',true);label('−',x-17,t+384,20,CYAN,'center','Russo');
+      plate(x+2,t+364,92,40,'#071525','#395c78',6);
+      gem(0,x+18,t+384,.76);label(String(lan.ore[0]),x+31,t+384,14.5,CYAN,'left','Russo',58);
+      btn('lanOreC+',x+96,t+364,34,40,()=>stepOre(0,1000),'',true);label('+',x+113,t+384,20,CYAN,'center','Russo');
 
-      btn('lanOreA-',x+140,t+329,34,42,()=>stepOre(1,-1000),'',true);label('−',x+157,t+350,20,GOLD,'center','Russo');
-      plate(x+176,t+329,92,42,'#071525','#5c4a26',6);
-      gem(1,x+192,t+350,.76);label(String(lan.ore[1]),x+205,t+350,14.5,GOLD,'left','Russo',58);
-      btn('lanOreA+',x+270,t+329,34,42,()=>stepOre(1,1000),'',true);label('+',x+287,t+350,20,GOLD,'center','Russo');
+      btn('lanOreA-',x+140,t+364,34,40,()=>stepOre(1,-1000),'',true);label('−',x+157,t+384,20,GOLD,'center','Russo');
+      plate(x+176,t+364,92,40,'#071525','#5c4a26',6);
+      gem(1,x+192,t+384,.76);label(String(lan.ore[1]),x+205,t+384,14.5,GOLD,'left','Russo',58);
+      btn('lanOreA+',x+270,t+364,34,40,()=>stepOre(1,1000),'',true);label('+',x+287,t+384,20,GOLD,'center','Russo');
 
       // Row 2: Starting resources
       const stepStart=(idx,d)=>{lan.startRes[idx]=clamp((lan.startRes[idx]??DEFAULT_START[idx])+d,idx?0:100,20000);lan.room();};
-      plate(l+18,t+378,w-36,42,'#071525','#324d66',6);
-      label('Старт. ресурсы:',l+32,t+399,14.5,DIM,'left','Exo',130);
-      btn('lanStC-',l+168,t+381,34,36,()=>stepStart(0,-100),'',true);label('−',l+185,t+399,19,CYAN,'center','Russo');
-      gem(0,l+216,t+399,.76);label(String(lan.startRes[0]),l+230,t+399,15.5,CYAN,'left','Russo',66);
-      btn('lanStC+',l+302,t+381,34,36,()=>stepStart(0,100),'',true);label('+',l+319,t+399,19,CYAN,'center','Russo');
+      plate(l+18,t+412,w-36,40,'#071525','#324d66',6);
+      label('Старт. ресурсы:',l+32,t+432,14.5,DIM,'left','Exo',130);
+      btn('lanStC-',l+168,t+414,34,36,()=>stepStart(0,-100),'',true);label('−',l+185,t+432,19,CYAN,'center','Russo');
+      gem(0,l+216,t+432,.76);label(String(lan.startRes[0]),l+230,t+432,15.5,CYAN,'left','Russo',66);
+      btn('lanStC+',l+302,t+414,34,36,()=>stepStart(0,100),'',true);label('+',l+319,t+432,19,CYAN,'center','Russo');
 
-      btn('lanStA-',l+414,t+381,34,36,()=>stepStart(1,-50),'',true);label('−',l+431,t+399,19,GOLD,'center','Russo');
-      gem(1,l+462,t+399,.76);label(String(lan.startRes[1]),l+476,t+399,15.5,GOLD,'left','Russo',66);
-      btn('lanStA+',l+548,t+381,34,36,()=>stepStart(1,50),'',true);label('+',l+565,t+399,19,GOLD,'center','Russo');
+      btn('lanStA-',l+414,t+414,34,36,()=>stepStart(1,-50),'',true);label('−',l+431,t+432,19,GOLD,'center','Russo');
+      gem(1,l+462,t+432,.76);label(String(lan.startRes[1]),l+476,t+432,15.5,GOLD,'left','Russo',66);
+      btn('lanStA+',l+548,t+414,34,36,()=>stepStart(1,50),'',true);label('+',l+565,t+432,19,GOLD,'center','Russo');
     }else{
-      text('Карта: '+mapTitle(lan.area)+'  •  Залежи: '+lan.ore[0]+' / '+lan.ore[1],352,15.5,DIM);
-      text('Старт. ресурсы: '+lan.startRes[0]+' крист. / '+lan.startRes[1]+' янтаря  •  Ждём старта',394,15,CYAN);
+      text('Карта: '+mapTitle(lan.area)+'  •  Залежи: '+lan.ore[0]+' / '+lan.ore[1],386,15.5,DIM);
+      text('Старт. ресурсы: '+lan.startRes[0]+' крист. / '+lan.startRes[1]+' янтаря  •  Ждём старта',426,15,CYAN);
     }
     if(lan.ready()){
       const word=count===1?'участник':count<5?'участника':'участников';
-      button('netBack','Закрыть',-192,456,196,52,back);
-      button('startLan','Начать бой  •  '+count+' '+word,98,456,364,52,()=>lan.start(),CYAN);
-    }else button('netBack',host?'Закрыть комнату':'Выйти',0,456,266,52,back);
+      button('netBack','Закрыть',-192,494,196,50,back);
+      button('startLan','Начать бой  •  '+count+' '+word,98,494,364,50,()=>lan.start(),CYAN);
+    }else{
+      if(host&&count>=2&&!lan.enoughAlliances()){
+        text('Для начала боя нужно минимум 2 разных союза',460,14.5,GOLD);
+      }
+      button('netBack',host?'Закрыть комнату':'Выйти',0,498,266,46,back);
+    }
   }else if(modal==='netMenu'){
     const botEntries=game.s.bots?Object.entries(game.s.bots):[];
+    const myAllies=[];
+    for(let ti=0;ti<(game.s.players||0);ti++)if(ti!==me&&game.allied(ti,me))myAllies.push(TEAM[ti]);
     text(TEAM[me]+'   /   '+(me===0?'Ведущий':'Игрок '+(me+1))+'   /   '+timer(game.s.time),84,20,PAINT[me],'Russo');
     if(game.s.paused){
       text('⏸ ИГРА НА ПАУЗЕ'+(game.s.pausedBy>=0?' · '+TEAM[game.s.pausedBy]:''),120,17,GOLD,'Russo');
+    }else if(myAllies.length){
+      text('Союзники: '+myAllies.join(', ')+(botEntries.length?'  ·  Боты: '+botEntries.length:''),120,15.5,LIME);
     }else if(botEntries.length){
       const botSummary=botEntries.map(([ti,lv])=>TEAM[Number(ti)]+' ('+LEVELS[Number(lv)]+' '+(Number(lv)+1)+')').join(', ');
       text('Боты: '+botSummary,120,15.5,GOLD);
