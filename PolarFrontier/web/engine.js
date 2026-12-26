@@ -1512,7 +1512,7 @@ class Match {
       const sensor=b.radar||b.senseUntil>this.s.time;
       if((stealth&&!sensor)||Math.abs(b.x-e.x)>320||Math.abs(b.y-e.y)>320*YS)return false;
       const d=dist(b,e);
-      if(!stealth&&d<(b.build?68:stats(b.kind,b.race).vision)+units[e.kind].r)return true;
+      if(!stealth&&d<(b.build?68:stats(b.kind,b.race).vision)+(units[e.kind]?.r||0))return true;
       if(!sensor||d>RADAR_RADIUS)return false;
       const range=this.detection(b);
       return range>0&&d<=range;
