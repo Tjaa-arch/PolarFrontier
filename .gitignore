@@ -4,9 +4,11 @@
 
 # Build artifacts & packages
 *.apk
+!PolarFrontier.apk
 *.aab
 *.zip
 *.jar
+!PolarFrontier/pc/PolarFrontierPC.jar
 PolarFrontier/android/build/
 PolarFrontier/android/bin/
 PolarFrontier/android/gen/
