@@ -1,0 +1,52 @@
+name: Build Android & PC
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-pc:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build PC launcher JAR
+        run: |
+          mkdir -p PolarFrontier/pc/classes
+          javac -encoding UTF-8 --release 11 -d PolarFrontier/pc/classes PolarFrontier/pc/PolarFrontierPC.java
+          jar --create --file PolarFrontier/pc/PolarFrontierPC.jar --main-class PolarFrontierPC -C PolarFrontier/pc/classes .
+          rm -rf PolarFrontier/pc/classes
+      - name: Package PC bundle
+        run: |
+          mkdir -p dist-pc/PolarFrontier
+          cp -r PolarFrontier/web dist-pc/PolarFrontier/web
+          cp -r PolarFrontier/pc dist-pc/PolarFrontier/pc
+          cp PolarFrontier-PC.cmd dist-pc/PolarFrontier-PC.cmd
+          chmod +x dist-pc/PolarFrontier/pc/run.sh
+      - name: Upload PC artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PolarFrontier-PC
+          path: dist-pc
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build Android APK
+        run: |
+          chmod +x PolarFrontier/android/build.sh
+          ./PolarFrontier/android/build.sh
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PolarFrontier-Android-APK
+          path: PolarFrontier.apk

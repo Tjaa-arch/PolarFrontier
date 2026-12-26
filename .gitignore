@@ -6,10 +6,12 @@
 *.apk
 *.aab
 *.zip
+*.jar
 PolarFrontier/android/build/
 PolarFrontier/android/bin/
 PolarFrontier/android/gen/
 PolarFrontier/android/obj/
+PolarFrontier/pc/classes/
 *.class
 *.dex
 *.ap_

@@ -36,8 +36,8 @@ function constrain(){
 function resize(){
   const rect=canvas.getBoundingClientRect();
   const w=rect.width||innerWidth,h=rect.height||innerHeight;
-  // Cap at 3000px so tall 20:9 displays like Pixel 8 Pro (2992x1344) stay sharp.
-  const dpr=Math.min(window.devicePixelRatio||1,2.5,3000/Math.max(w,h));
+  // Cap at 3840px so 4K PC monitors and 20:9 phones stay sharp.
+  const dpr=Math.min(window.devicePixelRatio||1,2.5,3840/Math.max(w,h));
   scale=Math.min(h/500,w/810);sw=w/scale;sh=h/scale;
   canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);pixelScale=scale*dpr;
   updateSafe();

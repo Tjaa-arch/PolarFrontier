@@ -586,8 +586,9 @@ function bottomBar(){
     label(sub,split+16,y+65,16,DIM,'left','Exo',textW);
   }
   for(let i=0;i<options.length;i++){
-    const a=options[i],w=mode?78:step-gap;
-    const x=mode?split+7+total-w*(options.length-i)-gap*(options.length-1-i):split+8+step*i,cx=x+w/2;
+    const a=options[i],w=mode?78:Math.min(step-gap,152);
+    const groupW=mode?0:options.length*w+Math.max(0,options.length-1)*gap;
+    const x=mode?split+7+total-w*(options.length-i)-gap*(options.length-1-i):split+8+Math.max(0,(total-groupW)/2)+(w+gap)*i,cx=x+w/2;
     btn('act-'+(a.k||a.sym),x,y+10,w,80,a.fn,a.color);
     if(a.k){
       const k=a.k;
