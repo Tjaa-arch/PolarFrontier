@@ -6,6 +6,18 @@ on:
   workflow_dispatch:
 
 jobs:
+  test-server:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the relay twice and check that the key survives
+        run: |
+          first="$(sudo bash PolarFrontier/server/install.sh | tee /dev/stderr | grep ^RESULT)"
+          second="$(sudo bash PolarFrontier/server/install.sh | grep ^RESULT)"
+          test "$first" = "$second"
+          python3 PolarFrontier/tests/relay.py --port 34719 --key "${first##* }"
+          sudo bash PolarFrontier/server/install.sh --remove
+
   build-pc:
     runs-on: ubuntu-latest
     steps:
@@ -17,14 +29,18 @@ jobs:
       - name: Build PC launcher JAR
         run: |
           mkdir -p PolarFrontier/pc/classes
-          javac -encoding UTF-8 --release 11 -d PolarFrontier/pc/classes PolarFrontier/pc/PolarFrontierPC.java
-          jar --create --file PolarFrontier/pc/PolarFrontierPC.jar --main-class PolarFrontierPC -C PolarFrontier/pc/classes .
+          javac -encoding UTF-8 --release 11 -cp PolarFrontier/pc/lib/jsch-0.2.21.jar -d PolarFrontier/pc/classes PolarFrontier/pc/PolarFrontierPC.java PolarFrontier/pc/VpsDeployer.java
+          mkdir PolarFrontier/pc/classes/server
+          cp PolarFrontier/server/relay.py PolarFrontier/server/install.sh PolarFrontier/pc/classes/server/
+          echo "Class-Path: lib/jsch-0.2.21.jar" > PolarFrontier/pc/classes/MANIFEST.txt
+          jar --create --file PolarFrontier/pc/PolarFrontierPC.jar --main-class PolarFrontierPC --manifest PolarFrontier/pc/classes/MANIFEST.txt -C PolarFrontier/pc/classes .
           rm -rf PolarFrontier/pc/classes
       - name: Package PC bundle
         run: |
           mkdir -p dist-pc/PolarFrontier
           cp -r PolarFrontier/web dist-pc/PolarFrontier/web
           cp -r PolarFrontier/pc dist-pc/PolarFrontier/pc
+          cp -r PolarFrontier/server dist-pc/PolarFrontier/server
           cp PolarFrontier-PC.cmd dist-pc/PolarFrontier-PC.cmd
           chmod +x dist-pc/PolarFrontier/pc/run.sh
       - name: Upload PC artifact

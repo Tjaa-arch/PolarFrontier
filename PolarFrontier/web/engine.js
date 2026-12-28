@@ -279,7 +279,7 @@ const catalog=(k,race)=>k==='hq'?['drone']:k==='factory'?
   ['scout','tank','wing','spy','cruiser','healer']:k==='cruiser'&&race===1?['escort']:[];
 const tripleRocks=[[800,554,98,65],[516,411,76,59],[1084,411,76,59],[800,860,100,64],
   [232,292,123,70],[1368,292,123,70],[111,520,68,57],[1489,520,68,57],[505,98,65,74],[1095,98,65,74]];
-let mapSize=0, mapSeed=0, mapOreSeed=0, me=0;
+let mapSize=0, mapSeed=0, mapOreSeed=0, me=0, randomAxes=null;
 function spawnLabel(count,spot){
   const n=count===4?4:count===3?3:2;
   if(n===2)return spot===1?'↗ СВ':'↙ ЮЗ';
@@ -311,6 +311,7 @@ function spawnOf(t){
 }
 function baseAxes(s){
   if(mapSeed>0&&rawBasePos&&rawBasePos[s]){
+    if(randomAxes&&randomAxes[s])return randomAxes[s];
     return {sx:rawBasePos[s].x>W/2?-1:1, sy:rawBasePos[s].y>H/2?-1:1};
   }
   return {
@@ -331,10 +332,13 @@ function depositCount(n,a,seed=0,oSeed=0){
   configureMap(n,a,seed,oSeed);
   return ore.length;
 }
+// Сиды от 2^32 означают раскладку без взаимной видимости на старте. Меньшие сиды остались в сохранениях 3.9:
+// для них карта строится прежним алгоритмом, иначе жилы не совпадут с уже стоящими зданиями.
+const FAIR_LAYOUT=4294967296;
 function configureMap(n,scale=1,seed=0,oSeed=0){
   const size=n===4?4:n===3?3:2;
   if(!validArea(scale))scale=1;
-  const normSeed=Number.isInteger(seed)&&seed>0?(seed>>>0):0;
+  const normSeed=Number.isSafeInteger(seed)&&seed>0?seed:0;
   const normOre=Number.isInteger(oSeed)&&oSeed>0?(oSeed>>>0):0;
   if(size===mapSize&&scale===area&&normSeed===mapSeed&&normOre===mapOreSeed)return;
   mapSize=size;area=scale;mapSeed=normSeed;mapOreSeed=normOre;
@@ -409,28 +413,131 @@ function configureMap(n,scale=1,seed=0,oSeed=0){
   defaultBasePos=defaultRaw;
   if(normSeed>0){
     // По-настоящему случайное несимметричное расположение баз (разные расстояния между базами).
-    let st=normSeed;
+    let st=normSeed>>>0;
     const rnd=()=>{st=(st+0x6D2B79F5)>>>0;let x=Math.imul(st^(st>>>15),st|1);x^=x+Math.imul(x^(x>>>7),x|61);return ((x^(x>>>14))>>>0)/4294967296;};
-    const picked=[];
-    const minGapBase=Math.min(540,Math.round(W*.25));
-    const marginX=215,marginY=195;
-    for(let idx=0;idx<size;idx++){
-      let chosen=null;
-      for(const gapScale of [1,.82,.65]){
-        const minGap=minGapBase*gapScale;
-        for(let tries=0;tries<260;tries++){
+    if(normSeed<FAIR_LAYOUT){
+      const picked=[];
+      const minGapBase=Math.min(540,Math.round(W*.25));
+      const marginX=215,marginY=195;
+      for(let idx=0;idx<size;idx++){
+        let chosen=null;
+        for(const gapScale of [1,.82,.65]){
+          const minGap=minGapBase*gapScale;
+          for(let tries=0;tries<260;tries++){
+            const cand=point(Math.round(marginX+rnd()*(W-2*marginX)),Math.round(marginY+rnd()*(H-2*marginY)));
+            if(blocked(cand.x,cand.y,98)||lakeAt(cand.x,cand.y,115))continue;
+            if(picked.some(o=>dist(o,cand)<minGap))continue;
+            chosen=cand;break;
+          }
+          if(chosen)break;
+        }
+        picked.push(chosen||defaultRaw[idx]);
+      }
+      rawBasePos=picked;randomAxes=null;
+    }else{
+    // Стартовый «след» базы: здания и юниты из стартового набора (смещения относительно штаба, обзор, радиус)
+    // плюс кольцо, где дроны будут добывать стартовые жилы. Базы расставляются так, чтобы ни один стартовый
+    // объект одного игрока не попадал в обзор стартовых объектов другого — в начале матча никто никого не видит.
+    const FOOT=[[0,0,'hq'],[113,-47,'factory'],[72,-115,'tower'],[-7,83,'relay'],[169,3,'scout'],[200,20,'scout'],
+      [131,45,'tank'],[207,-60,'wing'],[-78,-43,'drone'],[-70,-73,'drone'],[-88,0,'drone'],[-56,46,'drone']];
+    const footprint=(b,sx,sy)=>{
+      const out=FOOT.map(([dx,dy,k])=>({x:b.x+dx*sx,y:b.y+dy*sy,v:units[k].vision,r:units[k].r,bld:!!units[k].building,air:!!units[k].air}));
+      for(let a=0;a<8;a++)out.push({x:b.x+205*Math.cos(a*TAU/8),y:b.y+205*YS*Math.sin(a*TAU/8),v:units.drone.vision,r:units.drone.r,bld:false,ring:true});
+      return out;
+    };
+    // «Ястреб» летает: ему важны только границы карты, а не скалы и озёра под ним.
+    const fits=q=>q.x>=44&&q.x<=W-44&&q.y>=44&&q.y<=H-44&&(q.ring||q.air||!blocked(q.x,q.y,q.bld?q.r+4:10));
+    const marginX=160,marginY=150;
+    const minGap=Math.min(540,Math.round(W*.25))*.6;
+    // Запас по обзору: минимум (расстояние − обзор наблюдателя − радиус цели) в обе стороны.
+    const clearance=(a,b)=>{
+      let clear=Infinity;
+      for(const u of a)for(const w of b)clear=Math.min(clear,dist(u,w)-Math.max(u.v+w.r,w.v+u.r));
+      return clear;
+    };
+    // Четыре базы на «Рубеже» почти не помещаются: случайные наборы там редко подходят, поэтому сразу идём к подбору.
+    const crowded=size===4&&area===1;
+    const want=crowded?25:70,rockGap=crowded?80:98,lakeGap=crowded?90:115;
+    let best=null,bestScore=-Infinity;
+    for(let attempt=0;attempt<(crowded?0:700);attempt++){
+      const picked=[];
+      for(let idx=0;idx<size;idx++){
+        let chosen=null;
+        for(let tries=0;tries<120;tries++){
           const cand=point(Math.round(marginX+rnd()*(W-2*marginX)),Math.round(marginY+rnd()*(H-2*marginY)));
           if(blocked(cand.x,cand.y,98)||lakeAt(cand.x,cand.y,115))continue;
           if(picked.some(o=>dist(o,cand)<minGap))continue;
           chosen=cand;break;
         }
-        if(chosen)break;
+        if(!chosen)break;
+        picked.push(chosen);
       }
-      picked.push(chosen||defaultRaw[idx]);
+      if(picked.length<size)continue;
+      // Для каждой базы выбираем ориентацию стартового набора: он должен помещаться на карте и смотреть прочь от соседей.
+      const axes=[],feet=[];
+      for(let i=0;i<size;i++){
+        const others=picked.filter((_,j)=>j!==i);
+        let pick=null,pickScore=-Infinity;
+        for(const sx of [1,-1])for(const sy of [1,-1]){
+          const f=footprint(picked[i],sx,sy);
+          const bad=f.filter(q=>!fits(q)).length;
+          let near=Infinity;
+          for(const q of f)for(const o of others)near=Math.min(near,dist(q,o));
+          const sc=near-bad*1000;
+          if(sc>pickScore){pickScore=sc;pick={sx,sy,f};}
+        }
+        axes.push({sx:pick.sx,sy:pick.sy});feet.push(pick.f);
+        if(pickScore<-500){feet.length=0;break;}
+      }
+      if(feet.length<size)continue;
+      let clear=Infinity;
+      for(let i=0;i<size;i++)for(let j=0;j<i;j++)clear=Math.min(clear,clearance(feet[i],feet[j]));
+      if(clear>bestScore){bestScore=clear;best={picked,axes};}
+      if(clear>=want)break;
     }
-    rawBasePos=picked;
+    if(bestScore<want){
+      // Собираем пул годных мест с ориентацией и ищем среди них набор попарно «невидимых» друг другу баз.
+      const pool=[];
+      const counts=[0,0,0,0];
+      for(let tries=0;tries<9000&&pool.length<200;tries++){
+        // Поровну из каждой четверти карты, чтобы в пул попали и тесные углы.
+        const q=tries%4;
+        if(counts[q]>=50)continue;
+        const cand=point(Math.round(marginX+((q&1)+rnd())*(W/2-marginX)),Math.round(marginY+((q>>1)+rnd())*(H/2-marginY)));
+        const sx=rnd()<.5?-1:1,sy=rnd()<.5?-1:1;
+        if(blocked(cand.x,cand.y,rockGap)||lakeAt(cand.x,cand.y,lakeGap))continue;
+        const f=footprint(cand,sx,sy);
+        if(f.every(fits)){pool.push({p:cand,axes:{sx,sy},f});counts[q]++;}
+      }
+      const memo=new Map();
+      const pairClear=(i,j)=>{
+        const key=i<j?i*200+j:j*200+i;
+        if(!memo.has(key))memo.set(key,clearance(pool[i].f,pool[j].f));
+        return memo.get(key);
+      };
+      let steps=0; // Ограничение в шагах, а не во времени: у всех игроков карта должна получиться одинаковой.
+      const search=(chosen,options,limit)=>{
+        if(chosen.length===size)return chosen;
+        const left=options.slice();
+        while(left.length>=size-chosen.length&&++steps<4000){
+          const i=left.splice(Math.floor(rnd()*left.length),1)[0];
+          const found=search([...chosen,i],left.filter(j=>pairClear(i,j)>=limit),limit);
+          if(found)return found;
+        }
+        return null;
+      };
+      for(const limit of [want,8]){
+        if(limit<=bestScore)break;
+        steps=0;
+        const found=search([],pool.map((_,i)=>i),limit);
+        if(found){best={picked:found.map(i=>pool[i].p),axes:found.map(i=>pool[i].axes)};break;}
+      }
+    }
+    if(best){rawBasePos=best.picked;randomAxes=best.axes;}
+    else{rawBasePos=defaultRaw;randomAxes=null;}
+    }
   }else{
-    rawBasePos=defaultRaw;
+    rawBasePos=defaultRaw;randomAxes=null;
   }
   basePos=rawBasePos.slice();
   const safeOre=(p,centerP)=>{
@@ -602,7 +709,7 @@ function baseAbilityCD(kind,race=0){
 const STEP=1/25;
 class Match {
   constructor(level=1, data, players=0, races=[],fieldArea=1,creative=false,botLevels=null,oreCaps=DEFAULT_ORE,startRes=null,allies=null,spawns=null,spawnSeed=0,oreSeed=0){
-    const seedVal=data?(Number.isInteger(data.spawnSeed)&&data.spawnSeed>0?data.spawnSeed:0):(Number.isInteger(spawnSeed)&&spawnSeed>0?spawnSeed:0);
+    const seedVal=data?(Number.isInteger(data.spawnSeed)&&data.spawnSeed>0?data.spawnSeed:0):(Number.isInteger(spawnSeed)&&spawnSeed>0?FAIR_LAYOUT+(spawnSeed>>>0):0);
     const oreSeedVal=data?(Number.isInteger(data.oreSeed)&&data.oreSeed>0?data.oreSeed:0):(Number.isInteger(oreSeed)&&oreSeed>0?oreSeed:0);
     configureMap(data?data.players:players,data?data.area:fieldArea,seedVal,oreSeedVal);
     const baseC=Array.isArray(startRes)&&Number.isFinite(Number(startRes[0]))?clamp(Math.round(Number(startRes[0])),0,99999):(creative?5000:DEFAULT_START[0]);

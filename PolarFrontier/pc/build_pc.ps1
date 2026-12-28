@@ -32,7 +32,12 @@ $javac = Join-Path $jdkBin 'javac.exe'
 $jar = Join-Path $jdkBin 'jar.exe'
 
 $srcFile = Join-Path $pcDir 'PolarFrontierPC.java'
-$needJar = -not (Test-Path $jarOut) -or ((Get-Item $srcFile).LastWriteTimeUtc -gt (Get-Item $jarOut).LastWriteTimeUtc)
+$vpsFile = Join-Path $pcDir 'VpsDeployer.java'
+$serverDir = Join-Path $projectDir 'server'
+$sshJar = 'lib/jsch-0.2.21.jar'
+$inputs = @($srcFile, $vpsFile, (Join-Path $serverDir 'relay.py'), (Join-Path $serverDir 'install.sh'), $MyInvocation.MyCommand.Path)
+$newest = (Get-Item $inputs | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1).LastWriteTimeUtc
+$needJar = -not (Test-Path $jarOut) -or ($newest -gt (Get-Item $jarOut).LastWriteTimeUtc)
 if ($needJar) {
   if (Test-Path $classesDir) { Remove-Item $classesDir -Recurse -Force }
   New-Item -ItemType Directory -Path $classesDir | Out-Null
@@ -40,15 +45,21 @@ if ($needJar) {
   Write-Host "JDK    : $jdkBin"
   Write-Host "Source : $srcFile"
 
-  & $javac -encoding UTF-8 --release 11 -d $classesDir $srcFile
+  & $javac -encoding UTF-8 --release 11 -cp (Join-Path $pcDir $sshJar) -d $classesDir $srcFile $vpsFile
   if ($LASTEXITCODE -ne 0) { throw "javac failed with exit code $LASTEXITCODE" }
 
-  & $jar --create --file $jarOut --main-class PolarFrontierPC -C $classesDir .
+  # The installer uploads these files to the player's VPS.
+  $resources = New-Item -ItemType Directory -Path (Join-Path $classesDir 'server')
+  Copy-Item (Join-Path $serverDir 'relay.py'), (Join-Path $serverDir 'install.sh') $resources
+  $manifest = Join-Path $classesDir 'MANIFEST.txt'
+  Set-Content -Path $manifest -Value "Class-Path: $sshJar" -Encoding ASCII
+
+  & $jar --create --file $jarOut --main-class PolarFrontierPC --manifest $manifest -C $classesDir .
   if ($LASTEXITCODE -ne 0) { throw "jar failed with exit code $LASTEXITCODE" }
 
   Remove-Item $classesDir -Recurse -Force
 } else {
-  Write-Host "PC JAR is already up to date (PolarFrontierPC.java unchanged)."
+  Write-Host "PC JAR is already up to date (sources unchanged)."
 }
 
 $rootLauncher = Join-Path $rootDir 'PolarFrontier-PC.cmd'

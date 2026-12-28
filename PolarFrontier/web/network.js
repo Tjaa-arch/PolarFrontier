@@ -1,5 +1,6 @@
 'use strict';
-// The native apps provide a LAN-only TCP transport. Only the room owner runs the simulation.
+// The native apps provide a TCP transport: directly in a LAN or through a relay server on the
+// internet (see online.js). Only the room owner runs the simulation.
 const bridge=window.PolarLAN;
 const PAINT=['#65c3ff','#ff756b','#eb9aff','#ffcb57'], TEAM=['Синие','Красные','Фиолетовые','Жёлтые'];
 const ALLY_COLS=['#58eeff','#ff756b','#70f7a4','#ffca65'];
@@ -93,7 +94,7 @@ function issue(cmd,group,values={}){
 }
 
 const lan={
-  active:false,playing:false,role:'',ip:'',error:'',slots:[],seats:[],backup:null,target:-1,posMenu:-1,mapMenu:false,randomBases:false,
+  active:false,playing:false,online:false,copied:0,role:'',ip:'',error:'',slots:[],seats:[],backup:null,target:-1,posMenu:-1,mapMenu:false,randomBases:false,
   choice:0,area:1,ore:[4000,2000],startRes:[380,95],races:{},peer:0,lastSync:0,received:0,latest:0,sequence:0,
   send(id,msg){bridge.send(id,JSON.stringify(msg));},
   screen(name){modal=name;this.posMenu=-1;this.mapMenu=false;lastView='';clearMode();banner=null;},
@@ -145,10 +146,19 @@ const lan={
     this.startRes=(game.s.startRes||DEFAULT_START).slice();
     this.error='';this.screen('lan');
   },
-  host(){
-    this.active=true;this.error='';this.role='host';this.ip='';this.slots=[0];this.peer=0;
+  host(online=false){
+    this.active=true;this.online=online;this.error='';this.role='host';this.ip='';this.slots=[0];this.peer=0;
     this.races={0:this.choice};this.seats=this.makeSeats(this.choice);
-    this.screen('lobby');bridge.host();
+    this.screen('lobby');if(!online)bridge.host();
+  },
+  hostOnline(address,key){
+    this.host(true);bridge.hostOnline(address,key);
+  },
+  joinOnline(address,code){
+    this.active=true;this.online=true;this.error='';this.role='client';
+    this.slots=[];this.races={};this.seats=[];
+    this.ip=address+'/'+code;
+    this.screen('connecting');bridge.joinOnline(address,code);
   },
   join(){
     this.ip='';this.error='';this.screen('join');
@@ -159,7 +169,7 @@ const lan={
       this.error='Проверьте адрес комнаты';lastView='';return;
     }
     this.ip=parts.map(Number).join('.');
-    this.active=true;this.error='';this.role='client';this.slots=[];this.races={};this.seats=[];
+    this.active=true;this.online=false;this.error='';this.role='client';this.slots=[];this.races={};this.seats=[];
     this.screen('connecting');bridge.join(this.ip);
   },
   leave(reason=''){
@@ -452,10 +462,10 @@ function networkMenu(){
     label(str,x+cx,t+y+1,19,tint||WHITE,'center','Exo',width-15);
   };
   const back=()=>lan.back();
-  const head={lan:'Локальная сеть',join:'Адрес ведущего',connecting:'Подключение',lobby:'Комната (до 4 участников)',netMenu:'Сетевая игра',leave:'Выйти из боя?'};
+  const head={lan:'Сетевая игра',join:'Адрес ведущего',connecting:'Подключение',lobby:'Комната (до 4 участников)',netMenu:'Сетевая игра',leave:'Выйти из боя?'};
   text(head[modal].toUpperCase(),isLobby?31:39,isLobby?24:26,CYAN,'Russo');
   if(modal==='lan'){
-    text('Версия 2.0 · общая сеть Wi-Fi · до 4 игроков и боты ИИ.',76,17,DIM);
+    text(onlineUI.available?'До 4 игроков и боты ИИ · по Wi-Fi или через интернет':'Общая сеть Wi-Fi · до 4 игроков и боты ИИ',76,17,DIM);
     for(let i=0;i<3;i++){
       const r=RACES[i],left=x+(i-1)*176-82;
       btn('lanRace'+i,left,t+101,164,90,()=>{lan.choice=i;},lan.choice===i?CYAN:'');
@@ -463,8 +473,14 @@ function networkMenu(){
       label(r.name,left+82,t+170,17,lan.choice===i?r.color:WHITE,'center','Russo');
     }
     text(RACES[lan.choice].ability,214,17,RACES[lan.choice].color);
-    button('host','Создать комнату',-134,269,254,57,()=>lan.host(),CYAN);
-    button('join','Подключиться',134,269,254,57,()=>lan.join());
+    if(onlineUI.available){
+      button('host','Комната по Wi-Fi',-180,269,170,57,()=>lan.host());
+      button('join','Войти по Wi-Fi',0,269,170,57,()=>lan.join());
+      button('online','Через интернет',180,269,170,57,()=>onlineUI.open(),CYAN);
+    }else{
+      button('host','Создать комнату',-134,269,254,57,()=>lan.host(),CYAN);
+      button('join','Подключиться',134,269,254,57,()=>lan.join());
+    }
     text(lan.error||'Каждый за себя  •  Пустые слоты можно заполнить ботами',327,16,lan.error?GOLD:DIM);
     button('netBack','Назад',0,376,235,49,back);
   }else if(modal==='join'){
@@ -487,8 +503,17 @@ function networkMenu(){
     const activeList=seats.filter(s=>s&&(s.type==='human'||s.type==='bot'));
     const count=activeList.length;
     plate(l+18,t+50,w-36,38,'#071525','#395c78',7,1.2);
-    label(host?'IP комнаты:':'Адрес ведущего:',l+32,t+69,15,DIM,'left','Exo',138);
-    label(lan.ip||'Подключение…',l+165,t+69,20,WHITE,'left','Russo',260);
+    label(lan.online?'Приглашение:':host?'IP комнаты:':'Адрес ведущего:',l+32,t+69,15,DIM,'left','Exo',138);
+    label(lan.ip||'Подключение…',l+165,t+69,20,WHITE,'left','Russo',lan.online?226:260);
+    if(lan.online&&lan.ip){
+      btn('copyInvite',l+400,t+53,128,32,()=>{
+        onlineUI.copy(lan.ip).then(ok=>{
+          lan.copied=ok?elapsed+2:0;lastView='';
+          setTimeout(()=>{lastView='';},2200);
+        });
+      },CYAN,true);
+      label(lan.copied>elapsed?'Скопировано':'Копировать',l+464,t+69.5,14.5,CYAN,'center','Exo',118);
+    }
     label('Участников: '+count+' / 4',l+w-32,t+69,15,CYAN,'right','Russo',170);
 
     const cw=163,ch=256,top=t+94;
@@ -550,7 +575,7 @@ function networkMenu(){
           }
         }else{
           plate(cardL+9,top+160,145,39,'#061220','#243e54',5);
-          label('Человек · Wi-Fi',cx,top+179.5,13,LIME,'center','Exo',132);
+          label(lan.online?'Человек · Интернет':'Человек · Wi-Fi',cx,top+179.5,13,LIME,'center','Exo',132);
         }
 
         // Выбор союза и позиции на карте (независимо от цвета)
@@ -582,7 +607,7 @@ function networkMenu(){
         label('Слот '+(i+1),cx,top+22,15.5,'#6f8ca8','center','Russo');
         glyph('fix',cx,top+82,'#4b6683',.82);
         label('Свободно',cx,top+120,16,DIM,'center');
-        label('Ждём игрока Wi-Fi',cx,top+145,12.5,'#6c87a1','center','Exo',145);
+        label(lan.online?'Ждём игрока':'Ждём игрока Wi-Fi',cx,top+145,12.5,'#6c87a1','center','Exo',145);
         if(host){
           btn('addBot'+i,cardL+9,top+196,145,48,()=>{
             seat.type='bot';seat.id=-1;

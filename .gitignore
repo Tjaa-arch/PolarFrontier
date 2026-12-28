@@ -9,6 +9,7 @@
 *.zip
 *.jar
 !PolarFrontier/pc/PolarFrontierPC.jar
+!PolarFrontier/pc/lib/*.jar
 PolarFrontier/android/build/
 PolarFrontier/android/bin/
 PolarFrontier/android/gen/

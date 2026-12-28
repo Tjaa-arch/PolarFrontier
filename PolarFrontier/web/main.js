@@ -144,6 +144,7 @@ function resetTouches(){
 window.gameBack=function(){
   resetTouches();
   if(!game)return false;
+  if(onlineUI.back())return true;
   if(lan.playing||lan.active||modal==='lan'||modal==='join'){lan.back();return true;}
   if(modal==='creative'){
     if(creativePad){creativePad=null;lastView='';return true;}

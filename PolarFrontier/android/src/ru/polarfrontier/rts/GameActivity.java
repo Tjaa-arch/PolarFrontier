@@ -178,7 +178,9 @@ public final class GameActivity extends Activity {
         game.setHorizontalScrollBarEnabled(false);
         game.setVerticalScrollBarEnabled(false);
         game.setOverScrollMode(View.OVER_SCROLL_NEVER);
-        game.setOnLongClickListener(view -> true);
+        // Suppress long presses on the battlefield, but keep "Paste" in the invitation field.
+        game.setOnLongClickListener(view ->
+                game.getHitTestResult().getType() != WebView.HitTestResult.EDIT_TEXT_TYPE);
         game.setHapticFeedbackEnabled(false);
 
         WebSettings settings = game.getSettings();

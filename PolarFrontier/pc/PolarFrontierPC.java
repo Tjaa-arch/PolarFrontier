@@ -20,20 +20,32 @@ import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URI;
+import java.net.URLDecoder;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.security.GeneralSecurityException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.zip.Deflater;
+import java.util.zip.DeflaterOutputStream;
+import java.util.zip.Inflater;
+import java.util.zip.InflaterInputStream;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 
 /**
  * Desktop (PC) launcher and LAN bridge for Polar Frontier.
@@ -65,6 +77,12 @@ public final class PolarFrontierPC {
         "      body: body == null ? '' : String(body)\n" +
         "    })).catch(() => {});\n" +
         "  }\n" +
+        "  function ask(url, form) {\n" +
+        "    return fetch(url, {method: 'POST', cache: 'no-store', body: new URLSearchParams(form || {})}).then(r => {\n" +
+        "      if (!r.ok) throw Error(r.status);\n" +
+        "      return r.json();\n" +
+        "    });\n" +
+        "  }\n" +
         "  async function pump() {\n" +
         "    if (polling || !active) return;\n" +
         "    polling = true;\n" +
@@ -88,6 +106,16 @@ public final class PolarFrontierPC {
         "  window.PolarLAN = {\n" +
         "    host() { active = true; queue.length = 0; post('/api/lan/host', ''); setTimeout(pump, 40); },\n" +
         "    join(ip) { active = true; queue.length = 0; post('/api/lan/join', ip || ''); setTimeout(pump, 40); },\n" +
+        "    hostOnline(address, key) { active = true; queue.length = 0; post('/api/online/host', new URLSearchParams({address, secret: key})); setTimeout(pump, 40); },\n" +
+        "    joinOnline(address, code) { active = true; queue.length = 0; post('/api/online/join', new URLSearchParams({address, secret: code})); setTimeout(pump, 40); },\n" +
+        "    // Promises. Only the PC version can install a server.\n" +
+        "    vps: {\n" +
+        "      start(form) { return ask('/api/vps/start', form); },\n" +
+        "      status() { return ask('/api/vps/status'); },\n" +
+        "      answer(yes) { return ask('/api/vps/answer', {yes: yes ? '1' : '0'}); },\n" +
+        "      cancel() { return ask('/api/vps/cancel'); },\n" +
+        "      check(address, key) { return ask('/api/online/check', {address, secret: key}); }\n" +
+        "    },\n" +
         "    close() { active = false; queue.length = 0; post('/api/lan/close', ''); },\n" +
         "    lock() { post('/api/lan/lock', ''); },\n" +
         "    send(to, data) { post('/api/lan/send?to=' + encodeURIComponent(String(to)), data || ''); },\n" +
@@ -203,6 +231,24 @@ public final class PolarFrontierPC {
             sendBytes(ex, 200, "application/json; charset=utf-8", json);
         });
 
+        final VpsDeployer vps = new VpsDeployer();
+        action(server, "/api/online/host", form -> {
+            lan.hostOnline(form.get("address"), form.getOrDefault("secret", ""));
+            return "{}";
+        });
+        action(server, "/api/online/join", form -> {
+            lan.joinOnline(form.get("address"), form.getOrDefault("secret", ""));
+            return "{}";
+        });
+        action(server, "/api/online/check", form -> {
+            String problem = LanEngine.checkRelay(form.get("address"), form.get("secret"));
+            return "{\"error\":" + VpsDeployer.quote(problem == null ? "" : problem) + "}";
+        });
+        action(server, "/api/vps/start", form -> { vps.start(form); return vps.status(); });
+        action(server, "/api/vps/status", form -> vps.status());
+        action(server, "/api/vps/answer", form -> { vps.answer("1".equals(form.get("yes"))); return vps.status(); });
+        action(server, "/api/vps/cancel", form -> { vps.cancel(); return vps.status(); });
+
         server.createContext("/", ex -> serveStatic(ex, root));
         server.start();
 
@@ -235,6 +281,29 @@ public final class PolarFrontierPC {
 
             launchWindow(url);
         }
+    }
+
+    private interface Action { String run(Map<String, String> form); }
+
+    /** A form endpoint for the game page only. Other sites open in a browser must not reach it. */
+    private static void action(HttpServer server, String path, Action work) {
+        server.createContext(path, ex -> {
+            int port = server.getAddress().getPort();
+            String host = ex.getRequestHeaders().getFirst("Host");
+            String origin = ex.getRequestHeaders().getFirst("Origin");
+            boolean ours = ("127.0.0.1:" + port).equals(host) || ("localhost:" + port).equals(host);
+            if (!"POST".equals(ex.getRequestMethod()) || !ours || !("http://" + host).equals(origin)) {
+                sendBytes(ex, 403, "text/plain", "Forbidden".getBytes(StandardCharsets.UTF_8));
+                return;
+            }
+            Map<String, String> form = new HashMap<>();
+            for (String pair : readBody(ex).split("&")) {
+                int eq = pair.indexOf('=');
+                if (eq > 0) form.put(URLDecoder.decode(pair.substring(0, eq), "UTF-8"),
+                        URLDecoder.decode(pair.substring(eq + 1), "UTF-8"));
+            }
+            sendBytes(ex, 200, "application/json; charset=utf-8", work.run(form).getBytes(StandardCharsets.UTF_8));
+        });
     }
 
     private static Path locateWebDir() {
@@ -278,7 +347,11 @@ public final class PolarFrontierPC {
                             "--window-size=1280,720",
                             "--user-data-dir=" + profileDir,
                             "--no-first-run",
-                            "--disable-features=Translate"
+                            // The room owner's window runs the battle: keep it alive while covered by a messenger.
+                            "--disable-background-timer-throttling",
+                            "--disable-renderer-backgrounding",
+                            "--disable-backgrounding-occluded-windows",
+                            "--disable-features=Translate,IntensiveWakeUpThrottling,CalculateNativeWinOcclusion"
                         ).start();
                         return;
                     } catch (IOException ignored) {}
@@ -400,16 +473,21 @@ public final class PolarFrontierPC {
         });
         private volatile Session active;
 
-        public void host() { begin(null); }
+        public void host() { begin(true, "", null); }
 
-        public void join(String ip) { begin(ip == null ? "" : ip.trim()); }
+        public void join(String ip) { begin(false, ip == null ? "" : ip.trim(), null); }
 
-        private synchronized void begin(String ip) {
+        public void hostOnline(String address, String key) { begin(true, address, key); }
+
+        public void joinOnline(String address, String code) { begin(false, address, code); }
+
+        // A non-null secret selects an internet room.
+        private synchronized void begin(boolean host, String address, String secret) {
             close();
             if (control.isShutdown()) return;
-            Session room = new Session(ip == null);
+            Session room = new Session(host);
             active = room;
-            control.execute(() -> room.start(ip));
+            control.execute(() -> room.start(address, secret));
         }
 
         public synchronized void close() {
@@ -508,10 +586,116 @@ public final class PolarFrontierPC {
             return best;
         }
 
+        /** Internet room through server/relay.py. Both sides only make outgoing connections. */
+        private static final class Relay {
+            final String host, secret; // The secret is a server key for the owner and a room code for a guest.
+            final int port;
+
+            Relay(String address, String secret) throws IOException {
+                String value = address == null ? "" : address.trim();
+                int colon = value.indexOf(':');
+                int number = LAN_PORT;
+                if (colon >= 0) {
+                    try { number = Integer.parseInt(value.substring(colon + 1)); }
+                    catch (NumberFormatException e) { number = 0; }
+                    value = value.substring(0, colon);
+                }
+                this.secret = secret == null ? "" : secret.trim();
+                if (!value.matches("[A-Za-z0-9.-]{1,253}") || number < 1 || number > 65535
+                        || !this.secret.matches("[A-Za-z0-9]{1,64}")) throw new Refusal("address");
+                host = value;
+                port = number;
+            }
+
+            String address() { return port == LAN_PORT ? host : host + ":" + port; }
+
+            /** Connects and returns the server's nonce. */
+            String open(Socket socket) throws IOException {
+                socket.setTcpNoDelay(true);
+                socket.setSendBufferSize(64 * 1024); // Old snapshots must not pile up on a slow uplink.
+                socket.connect(new InetSocketAddress(host, port), 7000);
+                socket.setSoTimeout(15000);
+                String[] greeting = line(socket).split(" ");
+                if (greeting.length != 2 || !greeting[0].equals("PFR1")) throw new Refusal("protocol");
+                return greeting[1];
+            }
+
+            static void say(Socket socket, String text) throws IOException {
+                socket.getOutputStream().write((text + "\n").getBytes(StandardCharsets.US_ASCII));
+            }
+
+            // Unbuffered on purpose: bytes after the line already belong to the game protocol.
+            static String line(Socket socket) throws IOException {
+                InputStream input = socket.getInputStream();
+                StringBuilder text = new StringBuilder();
+                while (text.length() < 256) {
+                    int ch = input.read();
+                    if (ch < 0) throw new IOException();
+                    if (ch == '\n') {
+                        String value = text.toString();
+                        if (value.startsWith("ERR ")) throw new Refusal(value.substring(4));
+                        return value;
+                    }
+                    text.append((char)ch);
+                }
+                throw new Refusal("protocol");
+            }
+
+            String proof(String nonce) throws IOException {
+                try {
+                    Mac mac = Mac.getInstance("HmacSHA256");
+                    mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.US_ASCII), "HmacSHA256"));
+                    StringBuilder hex = new StringBuilder();
+                    for (byte b : mac.doFinal(nonce.getBytes(StandardCharsets.US_ASCII))) {
+                        hex.append(Character.forDigit(b >> 4 & 15, 16)).append(Character.forDigit(b & 15, 16));
+                    }
+                    return hex.toString();
+                } catch (GeneralSecurityException e) { throw new IOException(e); }
+            }
+        }
+
+        /** An error with an explanation for the player. */
+        private static final class Refusal extends IOException {
+            Refusal(String reason) { super(explain(reason)); }
+
+            static String explain(String reason) {
+                switch (reason) {
+                    case "address": return "Проверьте адрес сервера и код.";
+                    case "key": return "Сервер отклонил ключ. Проверьте ключ сервера.";
+                    case "room": return "Комната не найдена. Код меняется при каждом создании комнаты.";
+                    case "busy": return "Сервер занят или было много попыток. Повторите через минуту.";
+                    case "silent": return "Ведущий не отвечает. Попросите его создать комнату заново.";
+                    default: return "Сервер не понял запрос. Обновите игру и сервер.";
+                }
+            }
+        }
+
+        private static String problem(IOException e) {
+            if (e instanceof Refusal) return e.getMessage();
+            if (e instanceof UnknownHostException) return "Адрес сервера не найден.";
+            return "Сервер недоступен. Проверьте интернет, адрес и TCP-порт " + LAN_PORT + " на VPS.";
+        }
+
+        /** Tests the address, port and key from this computer. Returns null when everything works. */
+        static String checkRelay(String address, String key) {
+            for (int attempt = 0; ; attempt++) {
+                try (Socket socket = new Socket()) {
+                    Relay relay = new Relay(address, key);
+                    Relay.say(socket, "CHECK " + relay.proof(relay.open(socket)));
+                    if (!Relay.line(socket).equals("OK")) throw new Refusal("protocol");
+                    return null;
+                } catch (IOException e) {
+                    if (e instanceof Refusal || attempt == 2) return problem(e);
+                }
+            }
+        }
+
         private static class Session {
             final boolean host;
             final Peer[] peers = new Peer[4];
             final ArrayDeque<Event> events = new ArrayDeque<>();
+            final Object seating = new Object();
+            volatile Relay relay; // Null in a local network.
             volatile boolean stopped;
             volatile ServerSocket server;
             volatile Socket pending;
@@ -520,8 +704,19 @@ public final class PolarFrontierPC {
 
             Session(boolean host) { this.host = host; }
 
-            void start(String ip) {
+            void start(String ip, String secret) {
                 if (stopped) return;
+                if (secret != null) {
+                    try { relay = new Relay(ip, secret); }
+                    catch (IOException e) { fail(problem(e)); return; }
+                    if (host) async("relay", this::hostOnline);
+                    else {
+                        Socket socket = new Socket();
+                        pending = socket;
+                        async("join", () -> joinOnline(socket));
+                    }
+                    return;
+                }
                 try {
                     if (host) {
                         InetAddress local = localIP();
@@ -575,12 +770,60 @@ public final class PolarFrontierPC {
                 }
             }
 
-            private void welcome(Socket socket) throws IOException {
+            private void hostOnline() {
+                Socket control = new Socket();
+                pending = control;
+                try {
+                    if (stopped) { dispose(control); return; }
+                    Relay.say(control, "HOST " + relay.proof(relay.open(control)));
+                    String[] room = Relay.line(control).split(" ");
+                    if (room.length != 2 || !room[0].equals("ROOM")) throw new Refusal("protocol");
+                    synchronized (this) {
+                        if (stopped) return;
+                        events.add(new Event("host", 0, relay.address() + "/" + room[1]));
+                    }
+                    while (!stopped) {
+                        String line = Relay.line(control);
+                        if (line.equals("PING")) Relay.say(control, "PING");
+                        else if (line.startsWith("GUEST ")) async("link", () -> link(line.substring(6)));
+                    }
+                } catch (IOException e) {
+                    // After the start no new guests are expected and the battle uses its own connections.
+                    boolean fighting;
+                    synchronized (this) { fighting = locked; }
+                    if (!stopped && !fighting) fail(problem(e));
+                } finally { dispose(control); }
+            }
+
+            private void link(String ticket) {
+                Socket socket = new Socket();
+                boolean seated = false;
+                try {
+                    relay.open(socket);
+                    Relay.say(socket, "LINK " + ticket);
+                    if (!Relay.line(socket).equals("OK")) return;
+                    synchronized (seating) { seated = !stopped && welcome(socket); }
+                } catch (IOException ignored) {
+                } finally { if (!seated) dispose(socket); }
+            }
+
+            private void joinOnline(Socket socket) {
+                try {
+                    relay.open(socket);
+                    Relay.say(socket, "JOIN " + relay.secret);
+                    if (!Relay.line(socket).equals("OK")) throw new Refusal("protocol");
+                    greet(socket);
+                } catch (IOException e) {
+                    if (!stopped) fail(problem(e));
+                }
+            }
+
+            private boolean welcome(Socket socket) throws IOException {
                 Peer peer = new Peer(this, socket);
-                if (peer.input.readInt() != MAGIC) return;
+                if (peer.input.readInt() != MAGIC) return false;
                 int id;
                 synchronized (this) {
-                    if (stopped) return;
+                    if (stopped) return false;
                     if (locked) id = -1;
                     else {
                         id = 0;
@@ -592,37 +835,42 @@ public final class PolarFrontierPC {
                 peer.output.writeInt(MAGIC);
                 peer.output.writeInt(id);
                 peer.output.flush();
-                if (id <= 0) return;
+                if (id <= 0) return false;
                 synchronized (this) {
-                    if (stopped || locked || events.size() >= 126) return;
+                    if (stopped || locked || events.size() >= 126) return false;
                     peers[id] = peer;
-                    pending = null;
+                    if (relay == null) pending = null; // Online it holds the control connection.
                     events.add(new Event("join", id, null));
                     peer.start(id);
                 }
+                return true;
             }
 
             private void connect(Socket socket, InetAddress target) {
                 try {
                     socket.connect(new InetSocketAddress(target, LAN_PORT), 5000);
-                    Peer peer = new Peer(this, socket);
-                    peer.output.writeInt(MAGIC);
-                    peer.output.flush();
-                    if (peer.input.readInt() != MAGIC) throw new IOException();
-                    int id = peer.input.readInt();
-                    if (id < 1 || id > 3) {
-                        fail(id == -1 ? "Бой уже начался." : "В комнате нет свободных мест.");
-                        return;
-                    }
-                    synchronized (this) {
-                        if (stopped) return;
-                        pending = null;
-                        peers[0] = peer;
-                        events.add(new Event("joined", id, null));
-                        peer.start(0);
-                    }
+                    greet(socket);
                 } catch (IOException e) {
                     if (!stopped) fail("Ведущий недоступен. Проверьте адрес и сеть Wi-Fi.");
+                }
+            }
+
+            private void greet(Socket socket) throws IOException {
+                Peer peer = new Peer(this, socket);
+                peer.output.writeInt(MAGIC);
+                peer.output.flush();
+                if (peer.input.readInt() != MAGIC) throw new IOException();
+                int id = peer.input.readInt();
+                if (id < 1 || id > 3) {
+                    fail(id == -1 ? "Бой уже начался." : "В комнате нет свободных мест.");
+                    return;
+                }
+                synchronized (this) {
+                    if (stopped) return;
+                    pending = null;
+                    peers[0] = peer;
+                    events.add(new Event("joined", id, null));
+                    peer.start(0);
                 }
             }
 
@@ -722,9 +970,16 @@ public final class PolarFrontierPC {
                 this.session = session;
                 this.socket = socket;
                 socket.setTcpNoDelay(true);
-                socket.setSoTimeout(3000);
-                input = new DataInputStream(new BufferedInputStream(socket.getInputStream()));
-                output = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
+                socket.setSoTimeout(session.relay == null ? 3000 : session.host ? 5000 : 20000);
+                InputStream in = socket.getInputStream();
+                OutputStream out = socket.getOutputStream();
+                if (session.relay != null) {
+                    // Snapshots are repetitive JSON. Compression keeps a big battle within a home uplink.
+                    in = new InflaterInputStream(in, new Inflater(), 8192);
+                    out = new DeflaterOutputStream(out, new Deflater(Deflater.BEST_SPEED), 8192, true);
+                }
+                input = new DataInputStream(new BufferedInputStream(in));
+                output = new DataOutputStream(new BufferedOutputStream(out));
             }
 
             void start(int id) {
@@ -792,7 +1047,8 @@ public final class PolarFrontierPC {
                             first = now;
                             count = 0;
                         }
-                        if (++count > (session.host ? 100 : 40)) throw new IOException();
+                        // After an internet hiccup a few seconds of messages arrive at once.
+                        if (++count > (session.relay != null ? 400 : session.host ? 100 : 40)) throw new IOException();
                         if (length == 0) continue;
                         byte[] bytes = new byte[length];
                         input.readFully(bytes);
