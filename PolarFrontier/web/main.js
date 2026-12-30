@@ -3,6 +3,9 @@ const KEY='polarFrontier.v1';
 let lastView='',ready=false,lastTick=0,carry=0,lastSave=0,transition=0,saved=false,manualDeselect=false;
 let drag=null,pointers=new Map(),pinch=null,lastTap=null;
 const keysDown=new Set();
+const ctrlGroups=[null,[],[],[],[]];
+let lastGroupTap={n:0,at:0};
+const ACT_CODES=['KeyZ','KeyX','KeyC','KeyV','KeyB','KeyN'];
 const mousePos={x:0,y:0,inside:false};
 const ctrlPrefs={style:'danya',edgeSens:1};
 function loadCtrlPrefs(){
@@ -777,8 +780,33 @@ async function init(){
         }
         if(e.code==='KeyQ'){if(cycleBuilding(-1)){draw();return;}}
         if(e.code==='KeyE'){if(cycleBuilding(1)){draw();return;}}
-        if(e.code==='KeyH'||e.key==='1'){focusHub();draw();return;}
-        if(e.code==='Digit2'){selectAll();draw();return;}
+        if(e.code==='KeyH'){focusHub();draw();return;}
+        const dm=/^Digit([1-4])$/.exec(e.code);
+        if(dm){
+          const n=Number(dm[1]);
+          if(e.ctrlKey||e.metaKey){
+            e.preventDefault();
+            ctrlGroups[n]=selected.slice();
+            toast(ctrlGroups[n].length?'Группа '+n+' закреплена ('+ctrlGroups[n].length+')':'Группа '+n+' очищена',CYAN);
+            audio.play('ok');draw();return;
+          }
+          const list=ctrlGroups[n].map(id=>game.get(id)).filter(u=>u&&u.team===me&&u.hp>0);
+          ctrlGroups[n]=list.map(u=>u.id);
+          if(list.length){
+            select(list);
+            if(lastGroupTap.n===n&&elapsed-lastGroupTap.at<.45)focusArmy(list);
+            lastGroupTap={n,at:elapsed};
+            audio.play('ok');draw();return;
+          }
+          if(n===1){focusHub();draw();return;}
+          if(n===2){selectAll();draw();return;}
+        }
+        if(!e.ctrlKey&&!e.altKey&&!e.metaKey){
+          const ai=ACT_CODES.indexOf(e.code);
+          if(ai>=0&&typeof bottomHotkeys[ai]==='function'){
+            e.preventDefault();audio.play('ok');bottomHotkeys[ai]();draw();return;
+          }
+        }
         if(e.key==='Delete'){select([]);audio.play('ok');draw();return;}
       }
     });

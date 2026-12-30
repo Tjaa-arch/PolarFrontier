@@ -1,15 +1,40 @@
 'use strict';
 const canvas=document.getElementById('stage'), c=canvas.getContext('2d',{alpha:false});
 const TAU=Math.PI*2, WHITE='#edf7ff', CYAN='#58eeff', GOLD='#ffca65', RED='#ff7165', DIM='#a6bed2', LIME='#70f7a4';
-const art={}, fog=document.createElement('canvas'), shroud=document.createElement('canvas');
+const art={}, fog=document.createElement('canvas'), shroud=document.createElement('canvas'), shroudVis=document.createElement('canvas');
 fog.width=W/5;fog.height=H/5;
 shroud.width=W/5;shroud.height=H/5;
-const fc=fog.getContext('2d'), sc=shroud.getContext('2d');
-let shroudMatch=null;
+shroudVis.width=W/5;shroudVis.height=H/5;
+const fc=fog.getContext('2d'), sc=shroud.getContext('2d'), svc=shroudVis.getContext('2d');
+let shroudMatch=null, mistTile=null;
+function ensureMistTile(){
+  if(mistTile)return mistTile;
+  const t=document.createElement('canvas');
+  t.width=t.height=256;
+  const mc=t.getContext('2d');
+  mc.fillStyle='#2b3440';
+  mc.fillRect(0,0,256,256);
+  // Процедурные мягкие слои стелющегося серого тумана (бесшовный тайл 256×256).
+  let s=1337;
+  const rnd=()=>{s=(s*1664525+1013904223)>>>0;return s/4294967296;};
+  const cols=['rgba(150,165,180,.14)','rgba(115,130,145,.16)','rgba(72,84,98,.18)','rgba(185,198,212,.09)'];
+  for(let i=0;i<64;i++){
+    const px=rnd()*256, py=rnd()*256, r=28+rnd()*56, col=cols[i%cols.length];
+    for(const ox of [-256,0,256])for(const oy of [-256,0,256]){
+      if(px+ox+r<0||px+ox-r>256||py+oy+r<0||py+oy-r>256)continue;
+      const g=mc.createRadialGradient(px+ox,py+oy,r*.1,px+ox,py+oy,r);
+      g.addColorStop(0,col);g.addColorStop(1,'rgba(43,52,64,0)');
+      mc.fillStyle=g;mc.beginPath();mc.arc(px+ox,py+oy,r,0,TAU);mc.fill();
+    }
+  }
+  mistTile=t;
+  return t;
+}
 function resetShroud(){
   shroud.width=W/5;shroud.height=H/5;
+  shroudVis.width=W/5;shroudVis.height=H/5;
   sc.globalCompositeOperation='source-over';
-  sc.fillStyle='#020711';
+  sc.fillStyle='#000';
   sc.fillRect(0,0,shroud.width,shroud.height);
   shroudMatch=game||null;
 }
@@ -731,7 +756,26 @@ function fogLayer(){
   }
   c.imageSmoothingEnabled=true;
   c.drawImage(fog,0,0,W,H);
-  c.drawImage(shroud,0,0,W,H);
+}
+function shroudLayer(){
+  if(shroudMatch!==game||shroud.width!==W/5||shroud.height!==H/5)resetShroud();
+  const sw0=shroudVis.width, sh0=shroudVis.height;
+  const tile=ensureMistTile();
+  svc.globalCompositeOperation='source-over';
+  svc.fillStyle='#26303b';
+  svc.fillRect(0,0,sw0,sh0);
+  // Два медленно плывущих слоя серого тумана поверх неразведанной зоны.
+  const ox1=((elapsed*4.2)%256+256)%256, oy1=((elapsed*1.6)%256+256)%256;
+  const ox2=((-elapsed*2.7)%256+256)%256, oy2=((elapsed*2.9)%256+256)%256;
+  svc.globalAlpha=.95;
+  for(let y=-256+oy1;y<sh0;y+=256)for(let x=-256+ox1;x<sw0;x+=256)svc.drawImage(tile,x,y);
+  svc.globalAlpha=.48;
+  for(let y=-256+oy2;y<sh0;y+=256)for(let x=-256+ox2;x<sw0;x+=256)svc.drawImage(tile,x,y);
+  svc.globalAlpha=1;
+  svc.globalCompositeOperation='destination-in';
+  svc.drawImage(shroud,0,0);
+  c.imageSmoothingEnabled=true;
+  c.drawImage(shroudVis,0,0,W,H);
 }
 function skillEffect(f,v,p){
   const {x,y,skill,sx,sy}=f,tone=skillColor[skill]||CYAN;
@@ -1094,8 +1138,8 @@ function paintWorld(){
   const terrain=terrainImage();
   if(terrain){c.drawImage(terrain,0,0,W,H);animateTerrain(origin,end);}
   for(const o of ore)if(inView(o))drawOre(o);
-  if(!spectating())fogLayer();
   for(const b of game.s.bonuses)if(b.readyAt<=game.s.time&&inView(b))drawBonus(b);
+  if(!spectating())fogLayer();
   const bodies=game.all.filter(e=>inView(e)&&game.visible(e)).sort((a,b)=>(units[a.kind].air?1000:0)+a.y-(units[b.kind].air?1000:0)-b.y);
   for(const e of game.all)if(e.team===me&&(e.radar||e.senseUntil>game.s.time)){
     const r=game.detection(e);if(r)scanZone(e,r);
@@ -1247,6 +1291,7 @@ function paintWorld(){
     c.save();c.globalAlpha=.74;imageUnit(plan,pt,units[plan].building?0:(pt?4:7),x,y,1,pr);c.restore();
     brackets(x,y-10,r+4,r+4,col,10,2);
   }
+  if(!spectating())shroudLayer();
   c.restore();
   // Fine windblown snow scaled by graphics detail tier.
   const snowCount=shaders.level>=2?96:shaders.level===1?56:24;

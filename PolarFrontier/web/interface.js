@@ -1,15 +1,17 @@
 'use strict';
 let setup={};
 let hits=[],pressed='',plan='',mapBox, helpPage=0, repairPage=0, assaultPage=0, panelTx=null, quickSpec=null, lastSpecTap=null;
-const APP_VERSION='3.16';
+const APP_VERSION='3.17';
 const CHANGELOG=[
-  '• Полный туман войны (как в StarCraft) + общий обзор союзников',
-  '• Исправлен баг появления руды под зданиями (завод, турель)',
-  '• Охрана позиции: юниты отбивают врага и возвращаются на место',
-  '• Друид, Донор и Робозилла теперь умеют охранять и следовать',
-  '• Индикатор сигнала и пинга (мс) на верхней панели в сети',
-  '• Стили управления «Вовандепола» и «Даняндепола» + пинг ПКМ'
+  '• Стелющийся серый полный туман войны (скрывает всё, кроме снега)',
+  '• Бонусы улучшений больше не видны сквозь туман войны',
+  '• Группы отрядов: Ctrl+1..4 закрепить, 1..4 выбрать (2× — камера)',
+  '• Хоткеи панели юнита: Z, X, C, V, B, N (работают на RU и EN)',
+  '• Охрана позиции, возврат после боя, Друид умеет охранять',
+  '• Индикатор сигнала и пинга (мс), стили Вовандепола и Даняндепола'
 ];
+const ACT_KEYS=['Z','X','C','V','B','N'];
+let bottomHotkeys=[];
 function drawVersionCard(l,t,h){
   const w=244;
   plate(l-3,t-3,w+6,h+6,'#050d1c','#30465c',16,2.2);
@@ -465,7 +467,7 @@ function miniMap(){
     oval(x+s.x*w/W,y+s.y*h/H,6+Math.sin(elapsed*9),6+Math.sin(elapsed*9),null,GOLD,2);
   }
   if(!spectating()&&shroudMatch===game){
-    c.drawImage(shroud,x,y,w,h);
+    c.drawImage(shroudVis,x,y,w,h);
     if(game.isCreativeOwner(me)&&game.s.creative?.revealEnemyBase){
       for(const b of game.buildings)if(!game.allied(b.team,me)&&b.kind==='hq'&&!b.build&&!b.illusion&&b.hp>0){
         const a=x+b.x*w/W,d=y+b.y*h/H;
@@ -790,6 +792,7 @@ function bottomBar(){
   }
   miniMap();
   if(spectating()){
+    bottomHotkeys=[];
     label('Ваш штаб уничтожен',213+sl,y+31,20,WHITE,'left','Russo');
     label('Можно наблюдать за боем до победы одной из команд.',213+sl,y+65,16,DIM,'left','Exo',aw-404);
     btn('menu',rt-170,y+23,150,54,()=>lan.screen('netMenu'),CYAN);
@@ -799,7 +802,8 @@ function bottomBar(){
   infoPanel(group,200+sl,y+5,iw-7);
   const options=actions(group), total=rt-qw-34-split;
   const gap=7, step=(total+gap)/options.length;
-  if(['build','hangar','tech','lab','repairList','assaultList'].includes(mode))return;
+  if(['build','hangar','tech','lab','repairList','assaultList'].includes(mode)){bottomHotkeys=[];return;}
+  bottomHotkeys=options.map(o=>o.fn);
   if(mode||!options.length){
     const cr=game.s.creative||{},pt=cr.placeTeam||0,pr=validRace(cr.placeRace)?cr.placeRace:game.s.races[pt];
     const hint=mode==='creativePlace'?'Мгновенно · '+game.name(plan,pt,pr):
@@ -844,6 +848,10 @@ function bottomBar(){
     }else{
       glyph(a.sym,cx,y+38,a.color||'#92dcff',1.15);
       label(a.name,cx,y+69,15.5,WHITE,'center','Exo',w-3);
+    }
+    if(i<ACT_KEYS.length){
+      plate(x+4,y+13,16,15,'#051120d8','#4f7391',3,.9);
+      label(ACT_KEYS[i],x+12,y+21,10,CYAN,'center','Russo',14);
     }
   }
   const sx=rt-qw-2;
