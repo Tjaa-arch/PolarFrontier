@@ -70,7 +70,7 @@ function applyOrder(t,o){
   }
   if(o.cmd==='idle'&&e.kind==='drone'){game.set(e,'idle');return '';}
   if(o.cmd==='clearGuard'){return game.clearGuard(group);}
-  if(o.cmd==='guard'){return game.orderGuard(group,game.get(o.enemy));}
+  if(o.cmd==='guard'){return game.orderGuard(group,game.get(o.enemy),pointOrNull);}
   const movers=group.filter(b=>!isBuilding(b)&&!b.build&&!b.parent);
   if(!movers.length)return err;
   if(o.cmd==='hold'){game.command(movers,'hold');return '';}
@@ -95,7 +95,7 @@ function issue(cmd,group,values={}){
 
 const lan={
   active:false,playing:false,online:false,copied:0,role:'',ip:'',error:'',slots:[],seats:[],backup:null,target:-1,posMenu:-1,mapMenu:false,randomBases:false,
-  choice:0,area:1,ore:[4000,2000],startRes:[380,95],races:{},peer:0,lastSync:0,received:0,latest:0,sequence:0,
+  choice:0,area:1,ore:[4000,2000],startRes:[380,95],races:{},peer:0,lastSync:0,received:0,latest:0,sequence:0,pingMs:0,pingAt:0,pingByPeer:{},
   send(id,msg){bridge.send(id,JSON.stringify(msg));},
   screen(name){modal=name;this.posMenu=-1;this.mapMenu=false;lastView='';clearMode();banner=null;},
   makeSeats(hostRace=0){
@@ -245,7 +245,7 @@ const lan={
   },
   begin(t,match){
     this.backup={game,selected:[...selected],cam:{...cam},speed};
-    this.playing=true;this.target=-1;this.lastSync=0;this.received=elapsed;this.sequence=0;this.latest=0;
+    this.playing=true;this.target=-1;this.lastSync=0;this.received=elapsed;this.sequence=0;this.latest=0;this.pingMs=0;this.pingAt=0;this.pingByPeer={};
     game=match;this.area=match.s.area;me=t;speed=1;transition=0;
     resetTouches();cameraStart();closeModal();toast(TEAM[t]+' · '+game.race(t).name,PAINT[t]);
   },
@@ -438,6 +438,17 @@ const lan={
         }
         return;
       }
+      if(this.playing&&m.op==='rtt'&&Number.isFinite(m.ts)){
+        this.send(ev.id,{op:'rttAck',ts:m.ts});
+        return;
+      }
+      if(this.playing&&m.op==='rttAck'&&Number.isFinite(m.ts)){
+        this.pingByPeer[ev.id]=clamp(Math.round(performance.now()-m.ts),1,9999);
+        let worst=0;
+        for(let i=1;i<this.slots.length;i++)if(this.slots[i]>0&&this.pingByPeer[this.slots[i]]>worst)worst=this.pingByPeer[this.slots[i]];
+        this.pingMs=worst;
+        return;
+      }
       if(this.playing&&t>0&&m.op==='order'){
         const reason=applyOrder(t,m.order);
         if(reason)this.send(ev.id,{op:'note',text:reason,sound:'error'});
@@ -458,6 +469,11 @@ const lan={
       if(Array.isArray(m.startRes)&&m.startRes.length===2)this.startRes=[clamp(Math.round(Number(m.startRes[0])||380),0,99999),clamp(Math.round(Number(m.startRes[1])||95),0,99999)];
       lastView='';
     }else if(m.op==='state')this.snapshot(m);
+    else if(m.op==='rtt'&&this.playing&&Number.isFinite(m.ts)){
+      this.send(0,{op:'rttAck',ts:m.ts});
+    }else if(m.op==='rttAck'&&this.playing&&Number.isFinite(m.ts)){
+      this.pingMs=clamp(Math.round(performance.now()-m.ts),1,9999);
+    }
     else if(m.op==='ping'&&this.playing&&Number.isFinite(m.x)&&Number.isFinite(m.y)&&Number.isInteger(m.team)){
       addMapPing(m.x,m.y,m.team);
     }
@@ -466,6 +482,17 @@ const lan={
   },
   poll(){
     if(!this.active)return;
+    if(this.playing&&!game.s.result&&elapsed-this.pingAt>=2){
+      this.pingAt=elapsed;
+      const ts=Math.round(performance.now());
+      if(this.role==='host'){
+        let hasHuman=false;
+        for(let i=1;i<this.slots.length;i++)if(this.slots[i]>0){hasHuman=true;this.send(this.slots[i],{op:'rtt',ts});}
+        if(!hasHuman)this.pingMs=0;
+      }else{
+        this.send(0,{op:'rtt',ts});
+      }
+    }
     try{
       for(const ev of JSON.parse(bridge.poll())){
         if(!this.active)break;
@@ -482,10 +509,10 @@ function lanKey(key){
   else if(lan.ip.length<15)lan.ip+=key;
   lan.error='';lastView='';
 }
-function networkMenu(){
+function networkMenu(cxOffset=0){
   const isLobby=modal==='lobby';
   const w=isLobby?724:588,h=isLobby?542:modal==='netMenu'?600:424;
-  const x=sw/2,t=sh/2-h/2,l=x-w/2;
+  const x=sw/2+cxOffset,t=sh/2-h/2,l=x-w/2;
   if(!panelTx){
     hits=[];zone('shade',0,0,sw,sh,null);
     fill(0,0,sw,sh,'#020c1ccc');

@@ -1,6 +1,50 @@
 'use strict';
 let setup={};
 let hits=[],pressed='',plan='',mapBox, helpPage=0, repairPage=0, assaultPage=0, panelTx=null, quickSpec=null, lastSpecTap=null;
+const APP_VERSION='3.16';
+const CHANGELOG=[
+  '• Полный туман войны (как в StarCraft) + общий обзор союзников',
+  '• Исправлен баг появления руды под зданиями (завод, турель)',
+  '• Охрана позиции: юниты отбивают врага и возвращаются на место',
+  '• Друид, Донор и Робозилла теперь умеют охранять и следовать',
+  '• Индикатор сигнала и пинга (мс) на верхней панели в сети',
+  '• Стили управления «Вовандепола» и «Даняндепола» + пинг ПКМ'
+];
+function drawVersionCard(l,t,h){
+  const w=244;
+  plate(l-3,t-3,w+6,h+6,'#050d1c','#30465c',16,2.2);
+  plate(l,t,w,h,grad(t,h,'#182d44','#081526'),'#5d829d',14,1.3);
+  line(l+26,t,l+w-26,t,CYAN,2.5);
+  label('ВЕРСИЯ '+APP_VERSION,l+w/2,t+28,20,CYAN,'center','Russo',w-20);
+  label('Что нового:',l+14,t+56,14,GOLD,'left','Russo',w-28);
+  let yy=t+80;
+  for(const item of CHANGELOG){
+    const words=item.split(' ');
+    let cur='';
+    const lines=[];
+    for(const wd of words){
+      const next=cur?cur+' '+wd:wd;
+      if(next.length>29){lines.push(cur);cur='  '+wd;}
+      else cur=next;
+    }
+    if(cur)lines.push(cur);
+    for(const ln of lines){
+      if(yy>t+h-16)break;
+      label(ln,l+12,yy,12.5,WHITE,'left','Exo',w-24);
+      yy+=16;
+    }
+    yy+=6;
+  }
+}
+function drawSignalBadge(x,y,ms){
+  const bars=ms<=45?4:ms<=100?3:ms<=180?2:1;
+  const col=bars===4?LIME:bars===3?CYAN:bars===2?GOLD:RED;
+  for(let i=0;i<4;i++){
+    const bh=4+i*3;
+    fill(x+i*5,y+8-bh,3.5,bh,i<bars?col:'#283f54');
+  }
+  label(ms+' мс',x+24,y+1,13,col,'left','Russo',52);
+}
 let creativeTab=0, creativeUnitIdx=0, creativePad=null, tacticsOpen=false, mineOpen=false;
 const mapPings=[];
 function addMapPing(x,y,team=me){
@@ -367,6 +411,10 @@ function topBar(){
     zone('res'+i,mid-step*.5,0,step,50,()=>isCr&&i<2?openCreative(0):toast(['Кристаллы нужны для постройки зданий и техники','Янтарь нужен для тяжёлой техники и зданий','Реактор добавляет 8 мест для техники'][i]));
   }
   glyph('time',rt-201,25,DIM,.88);label(timer(game.s.time),rt-185,25,16,DIM,'left','Russo');
+  if(lan.playing&&!modal){
+    plate(rt-92,54,86,29,'#071421e8','#395c78',6,1.2);
+    drawSignalBadge(rt-85,68,lan.pingMs||0);
+  }
   if(isCr){
     const cxBtn=showBoth?rt-346:rt-277;
     btn('creative',cxBtn,6,64,37,()=>openCreative(),GOLD,true);
@@ -415,6 +463,15 @@ function miniMap(){
   }
   for(const s of game.s.strikes){
     oval(x+s.x*w/W,y+s.y*h/H,6+Math.sin(elapsed*9),6+Math.sin(elapsed*9),null,GOLD,2);
+  }
+  if(!spectating()&&shroudMatch===game){
+    c.drawImage(shroud,x,y,w,h);
+    if(game.isCreativeOwner(me)&&game.s.creative?.revealEnemyBase){
+      for(const b of game.buildings)if(!game.allied(b.team,me)&&b.kind==='hq'&&!b.build&&!b.illusion&&b.hp>0){
+        const a=x+b.x*w/W,d=y+b.y*h/H;
+        fill(a-3.5,d-3.5,7,7,PAINT[b.team]);brackets(a,d,6,6,PAINT[b.team],3);
+      }
+    }
   }
   for(let i=mapPings.length-1;i>=0;i--){
     const pg=mapPings[i], age=elapsed-pg.at;
@@ -667,12 +724,12 @@ function actions(group){
           fn:()=>{const err=game.skillLockError(me,'dismantle',0);if(err){warn(err);return;}banner=null;setMode('dismantle');}},
         {sym:'fear',name:!fHas?'🔒 Рёв':cd?cd+' с':'Рёв',color:!fHas||cd?DIM:GOLD,
           fn:()=>{const err=issue('fear',[e]);if(err)warn(err);}},
-        patrol,hold
+        guard,hold
       ];
     }
     const fldHas=game.hasSkill(me,'field',1);
     const field=!fldHas?'🔒 Поле':e.fieldUntil>game.s.time?'Поле · '+Math.ceil(e.fieldUntil-game.s.time)+' с':'Поле · 60';
-    return [...(e.race===1?[support(field),radar]:[skill('blood')]),patrol,hold,retreat];
+    return [...(e.race===1?[support(field),radar,guard,patrol,hold]:[skill('blood'),guard,patrol,hold,retreat])];
   }
   if(group.every(b=>b.kind==='spy'&&!b.illusion)){
     const on=!group.every(b=>b.cloaked);
@@ -836,14 +893,25 @@ function modalView(){
   if(modal==='creative'){withPanelScale(742,516,creativeMenu);return;}
   if(['lan','join','lobby','connecting','netMenu','leave'].includes(modal)){
     hits=[];zone('shade',0,0,sw,sh,null);fill(0,0,sw,sh,'#020c1ccc');
-    withPanelScale(modal==='lobby'?732:596,modal==='lobby'?550:modal==='netMenu'?608:432,networkMenu);return;
+    const netW=modal==='lobby'?732:modal==='netMenu'?854:596;
+    const netH=modal==='lobby'?550:modal==='netMenu'?608:432;
+    withPanelScale(netW,netH,()=>{
+      if(modal==='netMenu'){
+        networkMenu(-128);
+        drawVersionCard(sw/2+180,sh/2-300,600);
+      }else{
+        networkMenu(0);
+      }
+    });return;
   }
   const help=modal==='help';
-  const w=help?624:500,h=help?432:modal==='pause'?582:390;
+  const isPause=modal==='pause';
+  const w=help?624:500,h=help?432:isPause?582:390;
   hits=[];zone('shade',0,0,sw,sh,null);
   fill(0,0,sw,sh,'#020c1ccc');
-  withPanelScale(w+8,h+8,()=>{
-  const x=sw/2,y=sh/2,l=x-w/2,t=y-h/2;
+  withPanelScale((isPause?w+262:w)+8,h+8,()=>{
+  const x=isPause?sw/2-128:sw/2,y=sh/2,l=x-w/2,t=y-h/2;
+  if(isPause)drawVersionCard(l+w+16,t,h);
   plate(l-4,t-4,w+8,h+8,'#050d1c','#30465c',20,3);
   plate(l,t,w,h,grad(t,h,'#1c334c','#0a192b'),'#6889a0',18,1.4);
   line(x-76,t,x+76,t,CYAN,3);

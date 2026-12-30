@@ -1,9 +1,18 @@
 'use strict';
 const canvas=document.getElementById('stage'), c=canvas.getContext('2d',{alpha:false});
 const TAU=Math.PI*2, WHITE='#edf7ff', CYAN='#58eeff', GOLD='#ffca65', RED='#ff7165', DIM='#a6bed2', LIME='#70f7a4';
-const art={}, fog=document.createElement('canvas');
+const art={}, fog=document.createElement('canvas'), shroud=document.createElement('canvas');
 fog.width=W/5;fog.height=H/5;
-const fc=fog.getContext('2d');
+shroud.width=W/5;shroud.height=H/5;
+const fc=fog.getContext('2d'), sc=shroud.getContext('2d');
+let shroudMatch=null;
+function resetShroud(){
+  shroud.width=W/5;shroud.height=H/5;
+  sc.globalCompositeOperation='source-over';
+  sc.fillStyle='#020711';
+  sc.fillRect(0,0,shroud.width,shroud.height);
+  shroudMatch=game||null;
+}
 let sw=900,sh=500,scale=1,pixelScale=1,z=1.4,elapsed=0;
 const cutoutPx={l:0,t:0,r:0,b:0};
 const safe={l:0,t:0,r:0,b:0};
@@ -709,17 +718,20 @@ function visionMask(v){
 }
 function fogLayer(){
   if(fog.width!==W/5||fog.height!==H/5){fog.width=W/5;fog.height=H/5;}
+  if(shroudMatch!==game||shroud.width!==W/5||shroud.height!==H/5)resetShroud();
   fc.globalCompositeOperation='source-over'; fc.fillStyle='rgba(2,9,24,.73)';
   fc.clearRect(0,0,fog.width,fog.height);fc.fillRect(0,0,fog.width,fog.height);
   fc.globalCompositeOperation='destination-out';
+  sc.globalCompositeOperation='destination-out';
   for(const b of game.all)if(game.allied(b.team,me)){
     const x=b.x/5,y=b.y/5,v=Math.max(game.detection(b),b.build?65:stats(b.kind,b.race).vision)/5;
     const stamp=visionMask(v),r=stamp.width*.5;
     fc.drawImage(stamp,x-r,y-r*YS,r*2,r*2*YS);
+    sc.drawImage(stamp,x-r,y-r*YS,r*2,r*2*YS);
   }
   c.imageSmoothingEnabled=true;
   c.drawImage(fog,0,0,W,H);
-
+  c.drawImage(shroud,0,0,W,H);
 }
 function skillEffect(f,v,p){
   const {x,y,skill,sx,sy}=f,tone=skillColor[skill]||CYAN;

@@ -394,16 +394,23 @@ function fieldTap(p,isTouch=false){
     return;
   }
   if(mode==='guard'){
-    const target=aimEntityAt(atRaw,q=>game.allied(q.team,me)&&!q.illusion&&!q.parent&&(group.length>1||q.id!==e.id));
-    if(!target){warn('Выберите своего/союзного юнита или здание для охраны');return;}
-    const guards=group.filter(u=>u.id!==target.id&&!isBuilding(u)&&!u.build&&!u.parent);
-    const err=issue('guard',guards,{enemy:target.id});
+    const target=aimEntityAt(atRaw,q=>game.allied(q.team,me)&&!q.illusion&&!q.parent&&(group.length>1||q.id!==e.id),isTouch);
+    const guards=group.filter(u=>(!target||u.id!==target.id)&&!isBuilding(u)&&!u.build&&!u.parent);
+    if(target){
+      const err=issue('guard',guards,{enemy:target.id});
+      if(err){warn(err);return;}
+      game.emit('waypoint',target,{},.75);
+      toast((isBuilding(target)?'Охрана здания · ':'Охрана · ')+game.name(target.kind,target.team,target.race)+(target.team!==me?' (Союзник)':''),CYAN);
+      audio.play('move');
+      if(target.team===me&&guards.length&&group.length>1)select([target]);
+      else clearMode();
+      return;
+    }
+    const err=issue('guard',guards,{p:at});
     if(err){warn(err);return;}
-    game.emit('waypoint',target,{},.75);
-    toast((isBuilding(target)?'Охрана здания · ':'Охрана · ')+game.name(target.kind,target.team,target.race)+(target.team!==me?' (Союзник)':''),CYAN);
-    audio.play('move');
-    if(target.team===me&&guards.length&&group.length>1)select([target]);
-    else clearMode();
+    game.emit('waypoint',at,{},.75);
+    toast('Охрана позиции',CYAN);
+    audio.play('move');clearMode();
     return;
   }
   if(mode==='strike'){
