@@ -2,6 +2,30 @@
 let setup={};
 let hits=[],pressed='',plan='',mapBox, helpPage=0, repairPage=0, assaultPage=0, panelTx=null, quickSpec=null, lastSpecTap=null;
 let creativeTab=0, creativeUnitIdx=0, creativePad=null, tacticsOpen=false, mineOpen=false;
+const mapPings=[];
+function addMapPing(x,y,team=me){
+  if(!game||!game.allied(team,me))return;
+  if(mapPings.length>=12)mapPings.shift();
+  mapPings.push({x:clamp(x,0,W),y:clamp(y,0,H),team,at:elapsed,life:1.9});
+  audio.playPing();
+}
+function sendMapPing(p){
+  if(!mapBox||!game)return;
+  const wx=clamp((p.x-mapBox.x)*W/mapBox.w,0,W);
+  const wy=clamp((p.y-mapBox.y)*H/mapBox.h,0,H);
+  addMapPing(wx,wy,me);
+  if(lan.playing&&!game.s.result){
+    if(me===0){
+      for(let i=1;i<lan.slots.length;i++){
+        if(lan.slots[i]>0&&game.allied(i,0)){
+          lan.send(lan.slots[i],{op:'ping',x:Math.round(wx),y:Math.round(wy),team:0});
+        }
+      }
+    }else{
+      lan.send(0,{op:'ping',x:Math.round(wx),y:Math.round(wy)});
+    }
+  }
+}
 const CREATIVE_UNITS=['all','scout','tank','wing','spy','healer','cruiser','escort','drone','tower','nova','hq'];
 const safeW=()=>sw-safe.l-safe.r;
 const safeH=()=>sh-safe.t-safe.b;
@@ -391,6 +415,26 @@ function miniMap(){
   }
   for(const s of game.s.strikes){
     oval(x+s.x*w/W,y+s.y*h/H,6+Math.sin(elapsed*9),6+Math.sin(elapsed*9),null,GOLD,2);
+  }
+  for(let i=mapPings.length-1;i>=0;i--){
+    const pg=mapPings[i], age=elapsed-pg.at;
+    if(age>=pg.life){mapPings.splice(i,1);continue;}
+    const u=age/pg.life, fade=1-u;
+    const px=x+pg.x*w/W, py=y+pg.y*h/H;
+    const col=pg.team===me?LIME:(PAINT[pg.team]||GOLD);
+    // Сужающееся внешнее кольцо + расширяющееся внутреннее кольцо (2.4 импульса за время жизни).
+    const cyc=(u*2.4)%1;
+    const shrinkR=3+(1-cyc)*15;
+    const growR=2+cyc*12;
+    c.save();
+    c.globalAlpha=Math.min(1,fade*1.35);
+    oval(px,py,shrinkR,shrinkR,null,GOLD,2);
+    c.globalAlpha=Math.min(1,fade*(1-cyc));
+    oval(px,py,growR,growR,null,col,1.8);
+    c.globalAlpha=Math.min(1,fade*1.5);
+    const cr=3.5+1.5*Math.sin(age*14);
+    poly([px,py-cr,px+cr,py,px,py+cr,px-cr,py],WHITE,col,1.2);
+    c.restore();
   }
   const pt=worldPos({x:0,y:52});
   c.strokeStyle='#f1fcff';c.lineWidth=1.45;
@@ -921,11 +965,12 @@ function modalView(){
     action('shaders',shaders.label(),t+215,()=>{shaders.toggle();lastView='';},shaders.level>=2,x+1,166);
     action('sound',audio.on?'Звук вкл.':'Звук выкл.',t+270,()=>{audio.toggle();audio.play('ok');save();},false,x-167,bridge?157:334);
     if(bridge)action('lan','Игра по сети',t+270,()=>lan.enter(),true,x+1,166);
-    drawVolSlider('volMusic',x-167,t+302,334,32,'Музыка',audio.musicVol,CYAN,v=>audio.setMusicVol(v));
-    drawVolSlider('volSfx',x-167,t+340,334,32,'Эффекты',audio.sfxVol,GOLD,v=>audio.setSfxVol(v));
-    btn('creativePause',x-167,t+399-23,334,46,()=>openCreative(),GOLD);
-    label(isCr?'Творческий пульт':'Включить творческий режим',x,t+400,18,GOLD,'center','Exo',316);
-    action('new','Новая игра',t+455,()=>openModal('level'));
+    drawVolSlider('volMusic',x-167,t+298,334,30,'Музыка',audio.musicVol,CYAN,v=>audio.setMusicVol(v));
+    drawVolSlider('volSfx',x-167,t+333,334,30,'Эффекты',audio.sfxVol,GOLD,v=>audio.setSfxVol(v));
+    drawVolSlider('volPing',x-167,t+368,334,30,'Пинги',audio.pingVol,LIME,v=>audio.setPingVol(v));
+    btn('creativePause',x-167,t+406,334,40,()=>openCreative(),GOLD);
+    label(isCr?'Творческий пульт':'Включить творческий режим',x,t+426,17,GOLD,'center','Exo',316);
+    action('new','Новая игра',t+468,()=>openModal('level'));
   }else{
     let winLine=modal==='win'?'Штаб противника уничтожен':'Ваш штаб уничтожен';
     if(lan.playing&&game.s.winner>=0){

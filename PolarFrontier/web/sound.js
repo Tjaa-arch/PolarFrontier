@@ -2,10 +2,10 @@
 // Local synthesizer + deterministic 3-track circular background music playlist.
 const audio={
   on:true, ctx:null, last:{},
-  sfxVol:0.8, musicVol:0.55,
+  sfxVol:0.8, musicVol:0.55, pingVol:0.75,
   tracks:['music/track1.mp3','music/track2.mp3','music/track3.mp3'],
   trackIdx:0, started:false, pausedByBg:false,
-  musicGain:null, musicSrc:null, musicBuf:null, musicBufIdx:-1,
+  musicGain:null, pingGain:null, musicSrc:null, musicBuf:null, musicBufIdx:-1,
   musicOffset:0, musicStartedAt:0, musicLoading:false, musicGen:0,
   bgm:null, useHtmlFallback:false,
   loadPrefs(){
@@ -15,13 +15,14 @@ const audio={
         const p=JSON.parse(raw);
         if(typeof p.sfxVol==='number')this.sfxVol=Math.max(0,Math.min(1,p.sfxVol));
         if(typeof p.musicVol==='number')this.musicVol=Math.max(0,Math.min(1,p.musicVol));
+        if(typeof p.pingVol==='number')this.pingVol=Math.max(0,Math.min(1,p.pingVol));
         if(typeof p.on==='boolean')this.on=p.on;
       }
     }catch(e){}
   },
   savePrefs(){
     try{
-      localStorage.setItem('pf_audio_v1',JSON.stringify({on:this.on,sfxVol:this.sfxVol,musicVol:this.musicVol}));
+      localStorage.setItem('pf_audio_v1',JSON.stringify({on:this.on,sfxVol:this.sfxVol,musicVol:this.musicVol,pingVol:this.pingVol}));
     }catch(e){}
   },
   ensureContext(){
@@ -36,6 +37,9 @@ const audio={
       this.musicGain=c.createGain();
       this.musicGain.gain.value=this.on?this.musicVol:0;
       this.musicGain.connect(c.destination);
+      this.pingGain=c.createGain();
+      this.pingGain.gain.value=this.on?0.55*this.pingVol:0;
+      this.pingGain.connect(c.destination);
       this.noise=c.createBuffer(1,c.sampleRate,c.sampleRate);
       const samples=this.noise.getChannelData(0);
       for(let i=0;i<samples.length;i++)samples[i]=Math.random()*2-1;
@@ -46,6 +50,7 @@ const audio={
   },
   applyVolumes(){
     if(this.master)this.master.gain.value=this.on?0.42*this.sfxVol:0;
+    if(this.pingGain)this.pingGain.gain.value=this.on?0.55*this.pingVol:0;
     const mv=this.on?this.musicVol:0;
     if(this.musicGain)this.musicGain.gain.value=mv;
     if(this.useHtmlFallback&&this.bgm){
@@ -63,6 +68,12 @@ const audio={
   setSfxVol(v){
     this.sfxVol=Math.max(0,Math.min(1,v));
     if(this.sfxVol>0.001&&!this.on)this.on=true;
+    this.applyVolumes();
+    this.savePrefs();
+  },
+  setPingVol(v){
+    this.pingVol=Math.max(0,Math.min(1,v));
+    if(this.pingVol>0.001&&!this.on)this.on=true;
     this.applyVolumes();
     this.savePrefs();
   },
@@ -249,6 +260,29 @@ const audio={
       try{gain.disconnect();}catch(e){}
     };
     src.start(start);src.stop(start+dur+.005);
+  },
+  playPing(){
+    if(!this.on||this.pingVol<=0.001)return;
+    const c=this.ensureContext();
+    if(!c||c.state==='closed')return;
+    if(c.state==='suspended'||c.state==='interrupted')c.resume().catch(()=>{});
+    const t=c.currentTime;
+    if(t-(this.last.ping||-1)<.12)return;
+    this.last.ping=t;
+    const blip=(hz1,hz2,dur,vol,delay=0)=>{
+      const start=t+delay, gain=c.createGain(), osc=c.createOscillator();
+      osc.type='sine';
+      osc.frequency.setValueAtTime(hz1,start);
+      osc.frequency.exponentialRampToValueAtTime(hz2,start+dur);
+      gain.gain.setValueAtTime(.0001,start);
+      gain.gain.exponentialRampToValueAtTime(vol,start+.008);
+      gain.gain.exponentialRampToValueAtTime(.0001,start+dur);
+      osc.connect(gain); gain.connect(this.pingGain);
+      osc.onended=()=>{try{osc.disconnect();}catch(e){}try{gain.disconnect();}catch(e){}};
+      osc.start(start); osc.stop(start+dur+.01);
+    };
+    blip(880,1320,.10,.42,0);
+    blip(1320,1760,.14,.32,.075);
   },
   play(name){
     if(!this.on||this.sfxVol<=0.001||!this.ctx||this.ctx.state!=='running')return;

@@ -176,6 +176,7 @@ const lan={
     if(this.active)bridge.close();
     this.active=false;this.playing=false;this.role='';this.ip='';this.slots=[];this.seats=[];this.target=-1;
     if(game?.effects)game.effects.length=0;
+    if(typeof mapPings!=='undefined')mapPings.length=0;
     if(this.backup){
       const b=this.backup;
       me=0;configureMap(b.game.s.players||2,b.game.s.area,b.game.s.spawnSeed||0,b.game.s.oreSeed||0);game=b.game;syncBasePos(game.s.spawns);selected=b.selected;speed=b.speed;
@@ -427,6 +428,16 @@ const lan={
         lastView='';
         return;
       }
+      if(this.playing&&t>0&&m.op==='ping'&&Number.isFinite(m.x)&&Number.isFinite(m.y)&&!game.s.result){
+        const px=clamp(m.x,0,W), py=clamp(m.y,0,H);
+        if(game.allied(0,t))addMapPing(px,py,t);
+        for(let i=1;i<this.slots.length;i++){
+          if(i!==t&&this.slots[i]>0&&game.allied(i,t)){
+            this.send(this.slots[i],{op:'ping',x:Math.round(px),y:Math.round(py),team:t});
+          }
+        }
+        return;
+      }
       if(this.playing&&t>0&&m.op==='order'){
         const reason=applyOrder(t,m.order);
         if(reason)this.send(ev.id,{op:'note',text:reason,sound:'error'});
@@ -447,6 +458,9 @@ const lan={
       if(Array.isArray(m.startRes)&&m.startRes.length===2)this.startRes=[clamp(Math.round(Number(m.startRes[0])||380),0,99999),clamp(Math.round(Number(m.startRes[1])||95),0,99999)];
       lastView='';
     }else if(m.op==='state')this.snapshot(m);
+    else if(m.op==='ping'&&this.playing&&Number.isFinite(m.x)&&Number.isFinite(m.y)&&Number.isInteger(m.team)){
+      addMapPing(m.x,m.y,m.team);
+    }
     else if(m.op==='full')this.leave('В комнате нет мест или бой уже начался');
     else if(m.op==='note'&&this.playing)game.notify(m.text,m.sound,me);
   },
@@ -470,7 +484,7 @@ function lanKey(key){
 }
 function networkMenu(){
   const isLobby=modal==='lobby';
-  const w=isLobby?724:588,h=isLobby?542:modal==='netMenu'?500:424;
+  const w=isLobby?724:588,h=isLobby?542:modal==='netMenu'?538:424;
   const x=sw/2,t=sh/2-h/2,l=x-w/2;
   if(!panelTx){
     hits=[];zone('shade',0,0,sw,sh,null);
@@ -758,7 +772,8 @@ function networkMenu(){
     button('shaders',shaders.label(),91,285,168,55,()=>{shaders.toggle();lastView='';},shaders.level>=2?CYAN:'');
     drawVolSlider('volMusic',x-175,t+324,350,32,'Музыка',audio.musicVol,CYAN,v=>audio.setMusicVol(v));
     drawVolSlider('volSfx',x-175,t+362,350,32,'Эффекты',audio.sfxVol,GOLD,v=>audio.setSfxVol(v));
-    button('leave','Выйти из боя',0,428,350,55,()=>lan.screen('leave'));
+    drawVolSlider('volPing',x-175,t+400,350,32,'Пинги',audio.pingVol,LIME,v=>audio.setPingVol(v));
+    button('leave','Выйти из боя',0,468,350,52,()=>lan.screen('leave'));
   }else{
     text(me===0?'Вы ведущий. Игра завершится для всех.':'Ваша команда покинет поле боя.',137,20,GOLD);
     text('Вернуться в этот сетевой бой не получится.',176,17,DIM);

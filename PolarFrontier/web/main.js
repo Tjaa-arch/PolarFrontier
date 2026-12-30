@@ -509,7 +509,9 @@ function up(ev){
       fieldTap(p,false);
     }else toast('В рамке нет юнитов',GOLD);
   }else if(old.mouseBtn===2&&!old.moved&&!modal){
-    if(mode){clearMode();audio.play('ok');}
+    if(mapBox&&p.x>=mapBox.x&&p.x<=mapBox.x+mapBox.w&&p.y>=mapBox.y&&p.y<=mapBox.y+mapBox.h){
+      sendMapPing(p);
+    }else if(mode){clearMode();audio.play('ok');}
     else if(view().length){select([]);audio.play('ok');}
   }else if(old.mouseBtn===1||(old.mouseBtn===2&&old.moved)){
     // Camera pan only.
@@ -517,6 +519,7 @@ function up(ev){
     if(old.button.drag){
       old.button.drag(p,old.button);
       if(old.button.id==='volSfx')audio.play('ok');
+      if(old.button.id==='volPing')audio.playPing();
       save();
     }else{
       const area=hit(p);
