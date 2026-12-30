@@ -267,7 +267,7 @@ const lan={
     const r1=v=>Math.round(v*10)/10;
     // Paths and cooldown bookkeeping stay on the host.
     const bodies=game.all.map(b=>{
-      const {trail,repath,pace,...unit}=b;
+      const {trail,repath,pace,stuck,...unit}=b;
       unit.x=r1(unit.x);unit.y=r1(unit.y);unit.hp=r1(unit.hp);
       if(unit.shield!==undefined)unit.shield=r1(unit.shield);
       if(unit.energy!==undefined)unit.energy=r1(unit.energy);

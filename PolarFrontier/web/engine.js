@@ -1865,7 +1865,7 @@ class Match {
     if(order==='move')e.holdAssistUntil=this.s.time+3.5;
     e.goal=dest?point(dest.x,dest.y):null;
     e.order=order; e.target=target; e.trail=[]; e.repath=0;
-    e.mine=-1; e.mining=0; e.pace=0;
+    e.mine=-1; e.mining=0; e.pace=0; e.stuck=0;
   }
   orderGuard(group,vip){
     if(!vip||vip.hp<=0||vip.illusion)return 'Цель недоступна';
@@ -1929,10 +1929,11 @@ class Match {
       return;
     }
     const ang=(e.id*2.39996)%TAU;
-    const rad=(isBuilding(vip)?units[vip.kind].r+36:units[vip.kind].r+30)+(e.id%3)*13;
-    const slot=point(clamp(vip.x+Math.cos(ang)*rad,40,W-40),clamp(vip.y+Math.sin(ang)*rad*YS,40,H-40));
-    if(dist(e,vip)>rad+24||(vip.moving&&dist(e,slot)>20)){
-      this.walk(e,slot,dt,15);
+    const rad=(isBuilding(vip)?units[vip.kind].r+38:units[vip.kind].r+32)+(e.id%3)*14;
+    const rawSlot=point(clamp(vip.x+Math.cos(ang)*rad,40,W-40),clamp(vip.y+Math.sin(ang)*rad*YS,40,H-40));
+    const slot=a.air?rawSlot:(this.nav.free(rawSlot,vip)||rawSlot);
+    if(dist(e,slot)>24||(vip.moving&&dist(e,slot)>18)){
+      this.walk(e,slot,dt,18);
     }
   }
   gather(e,index){
@@ -1940,19 +1941,16 @@ class Match {
   }
   command(group,order,dest,target){
     group=group.filter(e=>!e.buried&&(!e.charge||order==='move'||order==='hold'));
-    const n=group.length, cols=Math.ceil(Math.sqrt(n));
+    const n=group.length;
     if(!n)return;
     const hasUnengaged=group.some(e=>isArmy(e)&&!this.isEngaged(e));
     const targetObj=target?this.get(target):null;
     const armyList=group.filter(u=>units[u.kind].damage&&!isBuilding(u));
     const pace=armyList.length?Math.min(...armyList.map(e=>stats(e.kind,e.race).speed)):0;
-    group.sort((a,b)=>a.y-b.y||a.x-b.x);
-    for(let i=0;i<n;i++){
-      const e=group[i];
+    // Отбираем тех, кто действительно получит новый приказ (не срываем уже стреляющих при частичном бое).
+    const active=[];
+    for(const e of group){
       const unitOrder=!isArmy(e)&&(order==='advance'||order==='focus'||order==='patrol')?'move':order;
-      // Если армия частично в бою и часть подходит издалека, не срываем уже стреляющих юнитов при атаке.
-      // Если же все выделенные юниты уже в бою — сразу выполняем новый приказ игрока.
-      // При отступлении/перемещении (unitOrder === 'move') или 'hold' подчиняются все без исключения.
       if(n>1&&hasUnengaged&&(unitOrder==='advance'||unitOrder==='focus')&&this.isEngaged(e)){
         if(unitOrder==='focus'&&targetObj&&units[e.kind].damage&&
            dist(e,targetObj)<=stats(e.kind,e.race).range+units[targetObj.kind].r+6){
@@ -1960,12 +1958,53 @@ class Match {
         }
         continue;
       }
-      let spot=dest;
-      if(dest&&(!target||!units[e.kind].damage)&&n>1){
-        const ox=(i%cols-(Math.min(cols,n-Math.floor(i/cols)*cols)-1)/2)*33;
-        const oy=(Math.floor(i/cols)-(Math.ceil(n/cols)-1)/2)*25;
-        spot=point(clamp(dest.x+ox,68,W-68),clamp(dest.y+oy,68,H-68));
+      active.push(e);
+    }
+    const m=active.length;
+    if(!m)return;
+    // Бесконфликтное распределение слотов формации по осям движения:
+    // передние юниты идут в передние слоты, левые — в левые, пути не перекрещиваются!
+    let slots=null;
+    if(dest&&m>1&&(!target||active.some(e=>!units[e.kind].damage))){
+      let cx=0,cy=0;
+      for(const e of active){cx+=e.x;cy+=e.y;}
+      cx/=m;cy/=m;
+      let fx=dest.x-cx,fy=(dest.y-cy)/YS;
+      const fl=Math.hypot(fx,fy);
+      if(fl>1){fx/=fl;fy/=fl;}else{fx=1;fy=0;}
+      const px=-fy,py=fx;
+      const cols=Math.ceil(Math.sqrt(m)),rows=Math.ceil(m/cols);
+      const rawSlots=[];
+      for(let r=0;r<rows;r++){
+        const inRow=Math.min(cols,m-r*cols);
+        for(let c=0;c<inRow;c++){
+          const lat=(c-(inRow-1)/2)*34;
+          const fwd=((rows-1)/2-r)*30;
+          const sx=clamp(dest.x+px*lat+fx*fwd,52,W-52);
+          const sy=clamp(dest.y+(py*lat+fy*fwd)*YS,52,H-52);
+          const pt=point(sx,sy);
+          const freePt=this.nav.free(pt,dest)||pt;
+          rawSlots.push({pt:freePt,f:fwd,l:lat});
+        }
       }
+      // Сортируем юнитов по рядам (спереди назад) и внутри ряда слева направо — 1-в-1 со слотами.
+      const proj=active.map(e=>({e,f:(e.x-cx)*fx+((e.y-cy)/YS)*fy,l:(e.x-cx)*px+((e.y-cy)/YS)*py}));
+      proj.sort((a,b)=>b.f-a.f);
+      const ordered=[];
+      for(let r=0,idx=0;r<rows;r++){
+        const inRow=Math.min(cols,m-idx);
+        const slice=proj.slice(idx,idx+inRow).sort((a,b)=>a.l-b.l);
+        for(const item of slice)ordered.push(item.e);
+        idx+=inRow;
+      }
+      active.length=0;
+      for(const e of ordered)active.push(e);
+      slots=rawSlots.map(s=>s.pt);
+    }
+    for(let i=0;i<m;i++){
+      const e=active[i];
+      const unitOrder=!isArmy(e)&&(order==='advance'||order==='focus'||order==='patrol')?'move':order;
+      const spot=dest&&(!target||!units[e.kind].damage)?(slots?slots[i]:dest):dest;
       const unitTarget=units[e.kind].damage?target:0;
       const unitFinalOrder=!units[e.kind].damage&&unitOrder==='focus'?'move':unitOrder;
       this.set(e,unitFinalOrder,spot,unitTarget);
@@ -1974,27 +2013,89 @@ class Match {
     }
   }
   walk(e,dest,dt,range=3){
-    if(!dest||dist(e,dest)<=range)return true;
+    if(!dest||dist(e,dest)<=range){e.stuck=0;return true;}
     const info=stats(e.kind,e.race);
     if(e.repath<=0||!e.trail.length){
       e.trail=info.air?[point(dest.x,dest.y)]:this.nav.path(e,dest);
       e.repath=.8+e.id%7*.07;
     }
-    if(!e.trail.length)return true;
-    const p=e.trail[0], d=dist(e,p), speed=(e.pace&&!e.target?e.pace:info.speed)*(e.slowUntil>this.s.time?.65:1);
+    if(!e.trail.length){e.stuck=0;return true;}
+    const p=e.trail[0], dx=p.x-e.x, dy=(p.y-e.y)/YS, d=Math.hypot(dx,dy);
+    const speed=(e.pace&&!e.target?e.pace:info.speed)*(e.slowUntil>this.s.time?.65:1);
+    const step=speed*dt;
     if(d>0){
-      const f=Math.min(1,speed*dt/d);
-      e.dir=heading(e,p); e.x+=(p.x-e.x)*f; e.y+=(p.y-e.y)*f; e.moving=true;
+      let vx=dx/d, vy=dy/d;
+      // Плавный обход впереди идущего союзного юнита (правостороннее смещение), чтобы быстрые юниты не упирались в спины медленных.
+      const isWorker=e.kind==='drone'&&(e.order==='gather'||e.constructing||e.repair||e.cast);
+      if(!info.air&&!isWorker){
+        let sx=0,sy=0;
+        const myR=units[e.kind].r;
+        for(const u of this.all){
+          if(u===e||u.hp<=0||u.buried||units[u.kind].building||units[u.kind].air)continue;
+          if(u.team!==e.team&&(u.cloaked||e.cloaked))continue;
+          const lim=myR+units[u.kind].r+8;
+          if(Math.abs(u.x-e.x)>lim||Math.abs(u.y-e.y)>lim*YS)continue;
+          const ux=u.x-e.x, uy=(u.y-e.y)/YS, ud=Math.hypot(ux,uy);
+          if(ud<.001||ud>=lim)continue;
+          const dot=(ux*vx+uy*vy)/ud;
+          if(dot>.35){
+            const w=(1-ud/lim)*dot;
+            // Правостороннее уклонение + лёгкое отталкивание от препятствия.
+            sx+=(-vy*0.85-ux/ud*0.45)*w;
+            sy+=(vx*0.85-uy/ud*0.45)*w;
+          }
+        }
+        if(sx||sy){
+          vx+=sx*1.1; vy+=sy*1.1;
+          const vl=Math.hypot(vx,vy);
+          if(vl>.001){vx/=vl;vy/=vl;}
+        }
+      }
+      const moveLen=Math.min(d,step);
+      const nx=clamp(e.x+vx*moveLen,15,W-15), ny=clamp(e.y+vy*moveLen*YS,15,H-15);
+      const ox=e.x, oy=e.y;
+      if(info.air||!this.nav.mask[gridIndex(point(nx,ny))]){
+        e.x=nx; e.y=ny;
+      }else{
+        // Если обходной вектор упёрся в скалу — пробуем прямой шаг к точке маршрута.
+        const f=Math.min(1,step/d);
+        const fx=clamp(e.x+dx*f,15,W-15), fy=clamp(e.y+dy*f*YS,15,H-15);
+        if(!this.nav.mask[gridIndex(point(fx,fy))]){e.x=fx;e.y=fy;}
+      }
+      e.dir=heading(e,p); e.moving=true;
+      const moved=dist({x:ox,y:oy},e);
+      if(moved<step*.28){
+        e.stuck=(e.stuck||0)+dt;
+        if(e.stuck>.48){
+          const dDest=dist(e,dest);
+          // Если цель совсем рядом и уже занята союзником — считаем, что юнит прибыл на позицию, не толкаемся вечно.
+          if(dDest<=Math.max(range+30,units[e.kind].r*2.8)&&!e.target&&e.order!=='gather'&&!e.constructing&&!e.cast&&!e.repair){
+            const crowded=this.all.some(u=>u!==e&&u.hp>0&&u.team===e.team&&!units[u.kind].building&&dist(u,dest)<28);
+            if(crowded){e.stuck=0;e.trail=[];return true;}
+          }
+          // Иначе делаем боковой рывок и перестраиваем маршрут.
+          if(!info.air){
+            const side=(e.id&1)?1:-1;
+            const jx=clamp(e.x-vy*side*10,15,W-15), jy=clamp(e.y+vx*side*10*YS,15,H-15);
+            if(!this.nav.mask[gridIndex(point(jx,jy))]){e.x=jx;e.y=jy;}
+          }
+          e.repath=0; e.stuck=0;
+        }
+      }else{
+        e.stuck=Math.max(0,(e.stuck||0)-dt*2);
+      }
     }
-    if(d<=speed*dt+.1)e.trail.shift();
-    return !e.trail.length||dist(e,dest)<=range;
+    if(dist(e,p)<=step+.5)e.trail.shift();
+    const done=!e.trail.length||dist(e,dest)<=range;
+    if(done)e.stuck=0;
+    return done;
   }
   mine(e,dt){
     const m=ore[e.mine], h=this.hq(e.team,e);
     if(!h||!m)return;
     if(e.cargo){
       if(e.drop!==h.id){e.drop=h.id;e.repath=0;}
-      if(this.walk(e,h,dt,69)){
+      if(this.walk(e,h,dt,74)){
         this.s.stock[e.team][e.resource]+=e.cargo;
         if(!e.team||this.s.players)this.emit('income',e,{team:e.team,res:e.resource,amount:e.cargo},.72);
         e.cargo=0;e.repath=0;
@@ -2007,7 +2108,10 @@ class Match {
         else{this.set(e,'idle');this.notify(MINE_NAMES[m.type]+' в залежи исчерпаны','alarm',e.team);}
         return;
       }
-      if(this.walk(e,m,dt,23)){
+      // Распределяем дронов по небольшой дуге вокруг жилы, чтобы 3-4 дрона добывали одновременно без толкотни.
+      const ang=(e.id*2.39996)%TAU;
+      const spot=point(clamp(m.x+Math.cos(ang)*14,24,W-24),clamp(m.y+Math.sin(ang)*14*YS,24,H-24));
+      if(dist(e,m)<=30||this.walk(e,spot,dt,18)){
         e.dir=heading(e,m); e.mining+=dt;
         if(e.mining>=2.2){
           e.mining=0;
@@ -2546,22 +2650,39 @@ class Match {
   }
   separate(){
     const arr=this.all;
+    const isBusyWorker=e=>e.kind==='drone'&&(e.order==='gather'||e.constructing||e.repair||e.cast);
+    const isPlanted=e=>Boolean(e.charge||e.constructing||e.dismantle||e.converting||e.order==='hold'||(!e.moving&&e.target));
     for(let i=0;i<arr.length;i++){
       const a=arr[i], s=units[a.kind];
       if(s.building||a.buried)continue;
+      const aWork=isBusyWorker(a);
       for(let j=i+1;j<arr.length;j++){
         const b=arr[j], t=units[b.kind];
         if(t.building||b.buried||!!s.air!==!!t.air||a.team!==b.team&&(a.cloaked||b.cloaked))continue;
-        const r=s.r+t.r+1;
+        const bWork=isBusyWorker(b);
+        // Работающие союзные дроны свободно разъезжаются друг с другом на маршрутах добычи и стройки (как в StarCraft II).
+        const softWorkers=a.team===b.team&&a.kind==='drone'&&b.kind==='drone'&&(aWork||bWork);
+        const r=softWorkers?(s.r+t.r)*.55:(s.r+t.r+1);
         if(Math.abs(a.x-b.x)>r||Math.abs(a.y-b.y)>r)continue;
-        let d=dist(a,b);
+        let dx=a.x-b.x, dy=(a.y-b.y)/YS, d=Math.hypot(dx,dy);
         if(d>=r)continue;
-        if(d<.001){b.x+=.2;d=.2;}
-        const m=(r-d)*.35/d, x=(a.x-b.x)*m, y=(a.y-b.y)*m;
-        for(const [e,k] of [[a,1],[b,-1]]){
-          if(e.charge)continue;
-          const p=point(e.x+k*x,e.y+k*y);
-          if(s.air||!this.nav.mask[gridIndex(p)]){e.x=clamp(p.x,15,W-15);e.y=clamp(p.y,15,H-15);}
+        if(d<.001){const ang=((a.id*1.7+b.id*2.3)%TAU);dx=Math.cos(ang)*.2;dy=Math.sin(ang)*.2;d=.2;}
+        const nx=dx/d, ny=dy/d;
+        const overlap=r-d;
+        const push=overlap*(softWorkers?.14:.34);
+        // Боковое правостороннее скольжение при лобовом столкновении движущихся юнитов — полностью исключает вечные «затыки».
+        const slide=(!softWorkers&&(a.moving||b.moving))?overlap*.26:0;
+        const tx=-ny, ty=nx;
+        // Стоящий свободный юнит уступает дорогу движущемуся, а стреляющий/заряжающий остаётся на месте.
+        let wa=.5, wb=.5;
+        if(a.moving&&!b.moving){wa=isPlanted(b)?.85:.32; wb=1-wa;}
+        else if(!a.moving&&b.moving){wb=isPlanted(a)?.85:.32; wa=1-wb;}
+        const moves=[[a,wa,1],[b,wb,-1]];
+        for(const [e,w,k] of moves){
+          if(e.charge||w<=0)continue;
+          const mx=k*(nx*push+tx*slide)*w, my=k*(ny*push+ty*slide)*YS*w;
+          const p=point(clamp(e.x+mx,15,W-15),clamp(e.y+my,15,H-15));
+          if(s.air||!this.nav.mask[gridIndex(p)]){e.x=p.x;e.y=p.y;}
         }
       }
     }
