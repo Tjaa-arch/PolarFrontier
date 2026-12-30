@@ -171,30 +171,48 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&ready)aud
 function inScreen(b){
   const p=screenPos(b);return p.x>=safe.l&&p.y>52&&p.x<sw-safe.r&&p.y<sh-100;
 }
-function entityAt(at){
+function entityAt(at,isTouch=false){
   let candidate=null,best=Infinity;
+  const minScreen=isTouch?13:9;
   for(const b of game.all){
     if(!game.visible(b))continue;
-    const a=stats(b.kind,b.race),height=a.building?sprite(b.kind,b.team,b.race).height/ART_SCALE:a.air?30:0;
-    const centerY=b.y-(a.building?.21*height:a.air?12:0);
-    const dx=(at.x-b.x)/Math.max(a.r+4,20/z), dy=(at.y-centerY)/Math.max(a.building?height*.5:a.r+4,20/z);
+    const a=stats(b.kind,b.race);
+    let centerY,rx,ry;
+    if(a.building){
+      const height=sprite(b.kind,b.team,b.race).height/ART_SCALE;
+      centerY=b.y-.21*height;
+      rx=Math.max(a.r*.95+2,Math.min(a.r+6,minScreen/z));
+      ry=Math.max(height*.44,Math.min(height*.5,minScreen/z));
+    }else{
+      const hover=a.air?(b.kind==='cruiser'?17:12):(b.kind==='drone'?2:0);
+      centerY=b.y-hover;
+      // Хитбокс по реальному размеру модели (не раздувается на 40+ пикселей при отдалении камеры).
+      const capPad=isTouch?6:3;
+      rx=Math.max(a.r+1.5,Math.min(a.r+capPad,minScreen/z));
+      ry=Math.max((a.r+1.5)*(a.air?.95:.82),Math.min(a.r+capPad-1,(minScreen-.5)/z));
+    }
+    const dx=(at.x-b.x)/rx, dy=(at.y-centerY)/ry;
     const score=sq(dx)+sq(dy);
-    if(score<=1.15&&score<best){candidate=b;best=score;}
+    if(score<=1&&score<best){candidate=b;best=score;}
   }
   return candidate;
 }
-function aimEntityAt(at,ok){
-  const direct=entityAt(at);
+function aimEntityAt(at,ok,isTouch=false){
+  const direct=entityAt(at,isTouch);
   if(direct&&ok(direct))return direct;
   let candidate=null,best=Infinity;
+  const aimScreen=isTouch?24:17;
   for(const b of game.all){
     if(!game.visible(b)||!ok(b))continue;
-    const a=stats(b.kind,b.race),height=a.building?sprite(b.kind,b.team,b.race).height/ART_SCALE:a.air?30:0;
-    const centerY=b.y-(a.building?.21*height:a.air?12:0);
-    const pad=Math.max(a.r+14,34/z);
-    const dx=(at.x-b.x)/pad, dy=(at.y-centerY)/Math.max(a.building?height*.58+10:pad,34/z);
+    const a=stats(b.kind,b.race);
+    const height=a.building?sprite(b.kind,b.team,b.race).height/ART_SCALE:0;
+    const hover=a.air?(b.kind==='cruiser'?17:12):0;
+    const centerY=b.y-(a.building?.21*height:hover);
+    const rx=Math.max(a.r+6,Math.min(a.r+14,aimScreen/z));
+    const ry=a.building?Math.max(height*.52,Math.min(height*.58+6,aimScreen/z)):Math.max(a.r+5,Math.min(a.r+12,aimScreen/z));
+    const dx=(at.x-b.x)/rx, dy=(at.y-centerY)/ry;
     const score=sq(dx)+sq(dy);
-    if(score<=1.25&&score<best){candidate=b;best=score;}
+    if(score<=1.1&&score<best){candidate=b;best=score;}
   }
   return candidate;
 }
@@ -207,9 +225,9 @@ function pickQuickActor(e,at){
   if(best&&best!==e)selected=[best.id];
   return best||e;
 }
-function fieldTap(p){
+function fieldTap(p,isTouch=false){
   const atRaw=worldPos(p),at=point(clamp(atRaw.x,16,W-16),clamp(atRaw.y,16,H-16));
-  const group=view(),b=entityAt(atRaw);
+  const group=view(),b=entityAt(atRaw,isTouch);
   if(mode==='creativePlace'){
     const cr=game.s.creative||{},pt=cr.placeTeam||0;
     const pr=validRace(cr.placeRace)?cr.placeRace:game.s.races[pt];
@@ -488,7 +506,7 @@ function up(ev){
     if(!list.length)list=game.all.filter(e=>e.kind==='drone'&&!e.illusion&&inBox(e));
     if(list.length){select(list);audio.play('ok');}
     else if(old.isMouse&&!modal&&view().length&&performance.now()-old.at<185&&Math.hypot(x2-x,y2-y)<26){
-      fieldTap(p);
+      fieldTap(p,false);
     }else toast('В рамке нет юнитов',GOLD);
   }else if(old.mouseBtn===2&&!old.moved&&!modal){
     if(mode){clearMode();audio.play('ok');}
@@ -506,7 +524,7 @@ function up(ev){
         audio.play('ok');area.act();
       }
     }
-  }else if(!old.moved&&!modal)fieldTap(p);
+  }else if(!old.moved&&!modal)fieldTap(p,!old.isMouse);
   if(!modal&&['skill','cannon','field','repair','repairList','dismantle'].includes(mode)&&view().length!==1)clearMode();
   if(!modal&&['guard','retreat','assaultList'].includes(mode)&&!view().length)clearMode();
   if(!modal)save();
