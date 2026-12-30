@@ -1,7 +1,7 @@
 'use strict';
 let setup={};
 let hits=[],pressed='',plan='',mapBox, helpPage=0, repairPage=0, assaultPage=0, panelTx=null, quickSpec=null, lastSpecTap=null;
-let creativeTab=0, creativeUnitIdx=0, creativePad=null, tacticsOpen=false;
+let creativeTab=0, creativeUnitIdx=0, creativePad=null, tacticsOpen=false, mineOpen=false;
 const CREATIVE_UNITS=['all','scout','tank','wing','spy','healer','cruiser','escort','drone','tower','nova','hq'];
 const safeW=()=>sw-safe.l-safe.r;
 const safeH=()=>sh-safe.t-safe.b;
@@ -280,17 +280,18 @@ function topBar(){
       const next=list[(idx+1)%list.length];
       select([next]);centerOn(next);
     };
-    const dx=6+sl,dy=54,fw=showRep?104:128,aw=showRep?86:106,rw=96;
+    const dx=6+sl,dy=54,fw=showRep?92:108,aw=showRep?76:90,rw=84;
     btn('freeDrones',dx,dy,fw,29,()=>pickDrone(freeDrones.length?freeDrones:allDrones),freeDrones.length?GOLD:'',true);
-    iconSprite('drone',dx+15,dy+14.5,19,game.s.races[me]);
-    label('Своб. '+freeDrones.length,dx+29,dy+15,13,freeDrones.length?GOLD:DIM,'left','Russo',fw-33);
+    iconSprite('drone',dx+14,dy+14.5,18,game.s.races[me]);
+    label('Своб. '+freeDrones.length,dx+27,dy+15,12.5,freeDrones.length?GOLD:DIM,'left','Russo',fw-30);
 
     btn('allDrones',dx+fw+4,dy,aw,29,()=>pickDrone(allDrones),allDrones.length?CYAN:'',true);
-    iconSprite('drone',dx+fw+19,dy+14.5,19,game.s.races[me]);
-    label('Все '+allDrones.length,dx+fw+33,dy+15,13,allDrones.length?WHITE:DIM,'left','Russo',aw-37);
+    iconSprite('drone',dx+fw+18,dy+14.5,18,game.s.races[me]);
+    label('Все '+allDrones.length,dx+fw+31,dy+15,12.5,allDrones.length?WHITE:DIM,'left','Russo',aw-34);
 
+    let mineX=dx+fw+4+aw+4;
     if(showRep){
-      const rx=dx+fw+4+aw+4;
+      const rx=mineX;
       btn('repairDrones',rx,dy,rw,29,()=>{
         if(repairDrones.length){
           pickDrone(repairDrones);
@@ -305,20 +306,28 @@ function topBar(){
           toast('Нет ремонтных дронов',GOLD);
         }
       },repairDrones.length?LIME:'',true);
-      glyph('fix',rx+15,dy+14.5,repairDrones.length?LIME:DIM,.62);
-      label('Рем. '+repairDrones.length,rx+28,dy+15,13,repairDrones.length?LIME:DIM,'left','Russo',rw-32);
-      tacX=rx+rw+5;
-    }else{
-      tacX=dx+fw+4+aw+6;
+      glyph('fix',rx+14,dy+14.5,repairDrones.length?LIME:DIM,.6);
+      label('Рем. '+repairDrones.length,rx+26,dy+15,12.5,repairDrones.length?LIME:DIM,'left','Russo',rw-29);
+      mineX=rx+rw+4;
     }
+    const tacM=game.tactics(me);
+    const curC=allDrones.filter(u=>u.order==='gather'&&ore[u.mine]?.type===0).length;
+    const curA=allDrones.filter(u=>u.order==='gather'&&ore[u.mine]?.type===1).length;
+    const mw=118;
+    btn('mineBtn',mineX,dy,mw,29,()=>{mineOpen=!mineOpen;if(mineOpen)tacticsOpen=false;lastView='';},mineOpen?GOLD:tacM.autoMine?LIME:'',true);
+    gem(0,mineX+14,dy+14.5,.66);
+    label(tacM.autoMine?(curC+'/'+(tacM.mineC??3)):String(curC),mineX+24,dy+15,12,CYAN,'left','Russo',32);
+    gem(1,mineX+66,dy+14.5,.66);
+    label(tacM.autoMine?(curA+'/'+(tacM.mineA??1)):String(curA),mineX+76,dy+15,12,GOLD,'left','Russo',32);
+    tacX=mineX+mw+4;
   }
   if(!spectating()&&!modal){
     const tac=game.tactics(me);
     const fTag=tac.fire==='focus'?'10→1':tac.fire==='duel'?'1×1':'Авто';
     const pTag=tac.prio==='strong'?'Сил.':'Ближ.';
-    const tx=tacX,tw=142;
-    btn('tacticsBtn',tx,54,tw,29,()=>{tacticsOpen=!tacticsOpen;lastView='';},tacticsOpen?CYAN:'',true);
-    label('Тактика: '+fTag+' · '+pTag,tx+tw/2,68.5,12,tacticsOpen?CYAN:WHITE,'center','Russo',tw-10);
+    const tx=tacX,tw=128;
+    btn('tacticsBtn',tx,54,tw,29,()=>{tacticsOpen=!tacticsOpen;if(tacticsOpen)mineOpen=false;lastView='';},tacticsOpen?CYAN:'',true);
+    label('Такт: '+fTag+'·'+pTag,tx+tw/2,68.5,11.5,tacticsOpen?CYAN:WHITE,'center','Russo',tw-8);
   }
   const showBoth=isCr&&bridge&&safeW()>=900;
   const showLan=bridge&&(!isCr||showBoth);
@@ -1081,11 +1090,74 @@ function specialistBar(){
     if(part>0)fill(x+5,y+ch-5,(cw-10)*part,2.5,readyCount?col:'#4e7898');
   });
 }
+function minePopup(){
+  if(!mineOpen||modal||spectating())return;
+  const tac=game.tactics(me);
+  const allDrones=game.all.filter(u=>u.team===me&&u.kind==='drone'&&!u.illusion&&u.hp>0&&!u.parent);
+  const curC=allDrones.filter(u=>u.order==='gather'&&ore[u.mine]?.type===0).length;
+  const curA=allDrones.filter(u=>u.order==='gather'&&ore[u.mine]?.type===1).length;
+  const freeN=allDrones.filter(u=>u.order==='idle'&&!u.cast&&!u.constructing&&!u.converting&&!u.repair&&!u.goal).length;
+  const wantC=tac.mineC??3, wantA=tac.mineA??1;
+  const showRep=game.s.races[me]===0||allDrones.some(u=>u.race===0);
+  const x=Math.min(sw-safe.r-312,(showRep?266:208)+safe.l),y=87,w=306,h=202;
+  const apply=patch=>{
+    const err=issue('tactics',[],{tactics:patch});
+    if(err)warn(err);
+    else{save();lastView='';}
+  };
+  zone('minePanel',x,y,w,h,null);
+  plate(x-2,y-2,w+4,h+4,'#030a14','#324c64',10,2);
+  plate(x,y,w,h,'#0a1a2df5',tac.autoMine?LIME:'#5889a8',8,1.3);
+
+  label('Автодобыча дронов',x+12,y+21,14,WHITE,'left','Russo',170);
+  btn('mineToggle',x+w-96,y+7,86,28,()=>apply({autoMine:!tac.autoMine}),tac.autoMine?LIME:'',true);
+  label(tac.autoMine?'ВКЛ':'ВЫКЛ',x+w-53,y+21,13,tac.autoMine?LIME:DIM,'center','Russo',76);
+
+  // Кристаллы
+  const ry1=y+46;
+  plate(x+10,ry1,w-20,38,'#061322','#2a4760',6);
+  gem(0,x+26,ry1+19,.86);
+  label('Кристаллы',x+40,ry1+13,13.5,CYAN,'left','Russo',96);
+  label('сейчас: '+curC,x+40,ry1+28,11.5,DIM,'left','Exo',96);
+  btn('mineC-',x+w-128,ry1+4,32,30,()=>apply({autoMine:true,mineC:Math.max(0,wantC-1)}),'',true);
+  label('−',x+w-112,ry1+19,19,CYAN,'center','Russo');
+  label(String(wantC),x+w-70,ry1+19,17,WHITE,'center','Russo',44);
+  btn('mineC+',x+w-46,ry1+4,32,30,()=>apply({autoMine:true,mineC:Math.min(30,wantC+1)}),CYAN,true);
+  label('+',x+w-30,ry1+19,19,CYAN,'center','Russo');
+
+  // Янтарь
+  const ry2=y+90;
+  plate(x+10,ry2,w-20,38,'#061322','#4b3f24',6);
+  gem(1,x+26,ry2+19,.86);
+  label('Янтарь',x+40,ry2+13,13.5,GOLD,'left','Russo',96);
+  label('сейчас: '+curA,x+40,ry2+28,11.5,DIM,'left','Exo',96);
+  btn('mineA-',x+w-128,ry2+4,32,30,()=>apply({autoMine:true,mineA:Math.max(0,wantA-1)}),'',true);
+  label('−',x+w-112,ry2+19,19,GOLD,'center','Russo');
+  label(String(wantA),x+w-70,ry2+19,17,WHITE,'center','Russo',44);
+  btn('mineA+',x+w-46,ry2+4,32,30,()=>apply({autoMine:true,mineA:Math.min(30,wantA+1)}),GOLD,true);
+  label('+',x+w-30,ry2+19,19,GOLD,'center','Russo');
+
+  // Быстрые пресеты по текущему числу дронов
+  const py=y+136, tot=Math.max(1,allDrones.length);
+  const presets=[
+    ['Все крист.',()=>apply({autoMine:true,mineC:tot,mineA:0}),CYAN],
+    ['3 : 1',()=>{const a=Math.max(1,Math.round(tot*.25));apply({autoMine:true,mineC:Math.max(0,tot-a),mineA:a});},LIME],
+    ['1 : 1',()=>{const a=Math.floor(tot/2);apply({autoMine:true,mineC:tot-a,mineA:a});},GOLD],
+    ['Сброс',()=>apply({autoMine:false,mineC:0,mineA:0}),DIM]
+  ];
+  presets.forEach(([txt,fn,col],i)=>{
+    const bx=x+10+i*72;
+    btn('minePre'+i,bx,py,68,28,fn,'',true);
+    label(txt,bx+34,py+14,11.5,col,'center','Russo',62);
+  });
+
+  label('Всего дронов: '+allDrones.length+'   ·   Свободно: '+freeN,x+w/2,y+182,12,DIM,'center','Exo',w-20);
+}
 function tacticsPopup(){
   if(!tacticsOpen||modal||spectating())return;
   const tac=game.tactics(me);
   const showRep=game.s.races[me]===0||game.all.some(u=>u.team===me&&u.kind==='drone'&&u.race===0&&!u.illusion&&u.hp>0);
-  const x=Math.min(sw-safe.r-290,(showRep?305:250)+safe.l),y=87,w=284,h=118;
+  const x=Math.min(sw-safe.r-290,(showRep?388:330)+safe.l),y=87,w=284,h=118;
   const apply=patch=>{
     const err=issue('tactics',[],{tactics:patch});
     if(err)warn(err);
@@ -1117,6 +1189,7 @@ function draw(){
   hits=[];
   paintWorld();topBar();bottomBar();
   if(!['build','hangar','tech','lab','repairList','assaultList'].includes(mode)&&!modal)specialistBar();
+  minePopup();
   tacticsPopup();
   if(mode==='build'&&!modal)withPanelScale(676,390,buildMenu);
   if(mode==='hangar'&&!modal)withPanelScale(718,406,hangarMenu);

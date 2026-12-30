@@ -34,7 +34,7 @@ const RADAR_RADIUS=300, RADAR_DRAIN=5, CANNON_RANGE=240, CANNON_DELAY=3, CANNON_
 const CONVERT_TIME=4, DISMANTLE_TIME=15, DISMANTLE_TICK=.5, DISMANTLE_RANGE=95, DISMANTLE_DMG=24;
 const DEFAULT_ORE=[4000,2000], DEFAULT_START=[380,95], CAPTURE_KINDS=['drone','scout','tank'];
 const THREAT={cruiser:100,tank:72,healer:62,wing:56,tower:52,nova:45,spy:36,scout:20,escort:14,drone:10,factory:8,hq:6,lab:5,relay:4};
-const makeTactics=()=>({fire:'auto',prio:'strong',skipSpies:true});
+const makeTactics=()=>({fire:'auto',prio:'strong',skipSpies:true,autoMine:false,mineC:3,mineA:1});
 const LAB_TECHS=[
   [
     {key:'convert',   name:'Переделка',  cost:[100,35], time:16, desc:'Дрон переделывает цель 4 с (дроны и база)'},
@@ -909,7 +909,90 @@ class Match {
     if(['auto','focus','duel'].includes(patch.fire))t.fire=patch.fire;
     if(['strong','near'].includes(patch.prio))t.prio=patch.prio;
     if(typeof patch.skipSpies==='boolean')t.skipSpies=patch.skipSpies;
+    let mineChanged=false;
+    if(typeof patch.autoMine==='boolean'){t.autoMine=patch.autoMine;mineChanged=true;}
+    if(Number.isFinite(Number(patch.mineC))){t.mineC=clamp(Math.round(Number(patch.mineC)),0,30);mineChanged=true;}
+    if(Number.isFinite(Number(patch.mineA))){t.mineA=clamp(Math.round(Number(patch.mineA)),0,30);mineChanged=true;}
+    if(mineChanged&&t.autoMine)this.autoAssignDrones(team);
     return '';
+  }
+  bestOreFor(team,d,res,bases){
+    const minersOn=id=>this.all.filter(u=>u.team===team&&u.kind==='drone'&&u.hp>0&&!u.illusion&&u.order==='gather'&&u.mine===id).length;
+    const enemies=this.buildings.filter(b=>!this.allied(b.team,team)&&b.hp>0&&!b.illusion&&(b.kind==='hq'||b.kind==='tower'));
+    let best=null,bestScore=Infinity;
+    for(const o of ore){
+      if(o.type!==res||this.oreRemaining(o.i)<=0)continue;
+      if(lakeAt(o.x,o.y,26,'lava'))continue;
+      let dHQ=Infinity;
+      for(const b of bases){const db=dist(o,b);if(db<dHQ)dHQ=db;}
+      const danger=enemies.some(eb=>dist(o,eb)<240)?1400:0;
+      const score=dHQ*1.15+dist(d,o)*.35+minersOn(o.i)*95+danger;
+      if(score<bestScore){bestScore=score;best=o;}
+    }
+    return best;
+  }
+  autoAssignDrones(team){
+    const t=this.tactics(team);
+    if(!t.autoMine)return;
+    const bases=this.bases(team);
+    if(!bases.length)return;
+    const wantC=clamp(Math.round(Number(t.mineC)||0),0,30);
+    const wantA=clamp(Math.round(Number(t.mineA)||0),0,30);
+    const drones=this.all.filter(u=>u.team===team&&u.kind==='drone'&&!u.illusion&&u.hp>0&&!u.parent&&!(u.fearUntil>this.s.time));
+    const idle=[],minC=[],minA=[];
+    for(const d of drones){
+      if(d.constructing||d.repair||d.converting||d.cast||d.order==='guard'||d.order==='move'||d.order==='patrol')continue;
+      if(d.order==='gather'&&ore[d.mine]){
+        if(ore[d.mine].type===0)minC.push(d);
+        else minA.push(d);
+      }else if(d.order==='idle'&&!d.goal){
+        idle.push(d);
+      }
+    }
+    const assign=(d,res)=>{
+      const node=this.bestOreFor(team,d,res,bases);
+      if(!node)return false;
+      this.gather(d,node.i);
+      if(res===0)minC.push(d);else minA.push(d);
+      return true;
+    };
+    // 1) Свободных дронов распределяем по нехватке кристаллов и янтаря.
+    while(idle.length&&(minC.length<wantC||minA.length<wantA)){
+      const needC=wantC-minC.length, needA=wantA-minA.length;
+      const res=needA>needC?1:0;
+      const d=idle.shift();
+      if(!assign(d,res)){
+        const alt=res^1;
+        if((alt===0&&minC.length<wantC)||(alt===1&&minA.length<wantA))assign(d,alt);
+      }
+    }
+    // 2) Перебрасываем избыток с одного ресурса на другой (предпочитаем дронов без груза).
+    const popExcess=list=>{
+      let idx=list.findIndex(d=>!d.cargo);
+      if(idx<0)idx=list.length-1;
+      return list.splice(idx,1)[0];
+    };
+    while(minC.length>wantC&&minA.length<wantA){
+      const d=popExcess(minC);
+      if(!assign(d,1)){minC.push(d);break;}
+    }
+    while(minA.length>wantA&&minC.length<wantC){
+      const d=popExcess(minA);
+      if(!assign(d,0)){minA.push(d);break;}
+    }
+    // 3) Если игрок снизил квоту и есть лишние добытчики без груза — освобождаем их в резерв (для стройки/ремонта).
+    while(minC.length>wantC){
+      const idx=minC.findIndex(d=>!d.cargo);
+      if(idx<0)break;
+      const d=minC.splice(idx,1)[0];
+      this.set(d,'idle');
+    }
+    while(minA.length>wantA){
+      const idx=minA.findIndex(d=>!d.cargo);
+      if(idx<0)break;
+      const d=minA.splice(idx,1)[0];
+      this.set(d,'idle');
+    }
   }
   spawnOf(t){
     return Array.isArray(this.s?.spawns)&&Number.isInteger(this.s.spawns[t])?this.s.spawns[t]:t;
@@ -3151,6 +3234,14 @@ class Match {
     this.resolveStrikes();
     if(this.s.result){this.removeDead();return;}
     if((!this.s.players||this.s.bots)&&!this.s.creative?.pauseAI)this.think();
+    if(Math.floor(this.s.time*1.25)!==Math.floor((this.s.time-dt)*1.25)){
+      const count=this.s.players||2;
+      for(let ti=0;ti<count;ti++){
+        if(this.s.removed?.includes(ti))continue;
+        const isBot=this.s.players?(this.s.bots?.[ti]!==undefined):(ti===1);
+        if(!isBot&&this.tactics(ti).autoMine)this.autoAssignDrones(ti);
+      }
+    }
     let dead=false;
     for(const e of this.all){
       if(e.hp<=0){dead=true;continue;}

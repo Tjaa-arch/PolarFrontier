@@ -438,6 +438,7 @@ function down(ev){
     else if(pressed==='map')mapPan(p);
   }else{
     if(tacticsOpen)tacticsOpen=false;
+    if(mineOpen)mineOpen=false;
     if(mode==='place'||mode==='creativePlace')cursor=worldPos(p);
   }
 }
