@@ -3,6 +3,32 @@ const KEY='polarFrontier.v1';
 let lastView='',ready=false,lastTick=0,carry=0,lastSave=0,transition=0,saved=false,manualDeselect=false;
 let drag=null,pointers=new Map(),pinch=null,lastTap=null;
 const keysDown=new Set();
+const mousePos={x:0,y:0,inside:false};
+const ctrlPrefs={style:'danya',edgeSens:1};
+function loadCtrlPrefs(){
+  try{
+    const p=JSON.parse(localStorage.getItem('pf_ctrl_v1')||'null');
+    if(p){
+      if(p.style==='vova'||p.style==='danya')ctrlPrefs.style=p.style;
+      if(typeof p.edgeSens==='number'&&Number.isFinite(p.edgeSens))ctrlPrefs.edgeSens=clamp(p.edgeSens,.2,2);
+    }
+  }catch(e){}
+}
+function saveCtrlPrefs(){
+  try{localStorage.setItem('pf_ctrl_v1',JSON.stringify(ctrlPrefs));}catch(e){}
+}
+function toggleCtrlStyle(){
+  ctrlPrefs.style=ctrlPrefs.style==='vova'?'danya':'vova';
+  saveCtrlPrefs();
+  toast('Управление: '+(ctrlPrefs.style==='vova'?'Вовандепола (ПКМ + край)':'Даняндепола'),CYAN);
+  lastView='';
+}
+function setEdgeSens(v){
+  ctrlPrefs.edgeSens=clamp(.2+v*1.8,.2,2);
+  saveCtrlPrefs();
+}
+const isVova=()=>ctrlPrefs.style==='vova';
+loadCtrlPrefs();
 function save(){
   if(!game||lan.playing)return;
   try{
@@ -225,9 +251,76 @@ function pickQuickActor(e,at){
   if(best&&best!==e)selected=[best.id];
   return best||e;
 }
+function fieldOrder(p,isTouch=false){
+  const atRaw=worldPos(p),at=point(clamp(atRaw.x,16,W-16),clamp(atRaw.y,16,H-16));
+  const group=view(),b=entityAt(atRaw,isTouch);
+  const e=group[0];
+  if(!e)return;
+  const dep=ore.find(o=>Math.hypot(o.x-at.x,(o.y-7-at.y)*1.25)<(o.type?28:24));
+  // Здание (Штаб / Завод): ПКМ сразу задаёт точку сбора (как в StarCraft).
+  if(isBuilding(e)&&group.length===1&&(e.kind==='hq'||e.kind==='factory')){
+    const node=e.kind==='hq'&&dep?dep.i:undefined;
+    const reason=issue('rally',[e],{p:at,node});
+    if(reason){warn(reason);return;}
+    toast(node===undefined?'Точка сбора назначена':'Новые дроны начнут добычу · '+MINE_NAMES[dep.type]);
+    audio.play('move');return;
+  }
+  if(e.kind==='drone'&&e.race===0&&b&&b.team===me&&b.unionBuild&&b.build>0){
+    const err=issue('repairTarget',[e],{enemy:b.id});
+    if(err)warn(err);else{toast('Продолжение стройки',CYAN);audio.play('ok');}
+    return;
+  }
+  if(e.kind==='drone'&&e.race===0&&group.length===1&&!e.illusion&&b&&b!==e&&game.allied(b.team,me)&&!b.build&&!b.illusion&&!b.cloaked&&!b.buried&&b.hp<game.maxHP(b)){
+    const err=issue('repairTarget',[e],{enemy:b.id});
+    if(err)warn(err);
+    else{
+      game.emit('waypoint',b,{},.75);
+      toast('Ремонт · '+game.name(b.kind,b.team,b.race)+(b.team!==me?' (Союзник)':''),LIME);
+      audio.play('move');
+    }
+    return;
+  }
+  if(e.kind==='drone'&&group.length===1&&!e.illusion&&dep){
+    issue('mine',[e],{node:dep.i});game.emit('waypoint',dep,{},.7);audio.play('move');return;
+  }
+  const hasArmed=group.some(u=>units[u.kind].damage&&!isBuilding(u));
+  if(b&&!game.allied(b.team,me)&&hasArmed){send(group,'focus',b,b.id);return;}
+  if(group.some(u=>!isBuilding(u))){
+    const engaged=group.filter(u=>game.isEngaged(u));
+    const allEngaged=engaged.length>0&&engaged.length===group.length;
+    const base=hasArmed&&!allEngaged&&knownEnemyBases().find(hq=>dist(at,hq)<56);
+    let nearEnemy=null;
+    if(hasArmed&&!allEngaged){
+      const cand=game.all.find(q=>!game.allied(q.team,me)&&q.hp>0&&game.visible(q)&&dist(at,q)<=units[q.kind].r+34);
+      if(cand){
+        const retreating=engaged.length>0&&engaged.every(u=>dist(at,cand)>dist(u,cand)+14);
+        if(!retreating)nearEnemy=cand;
+      }
+    }
+    if(base)send(group,'advance',base);
+    else if(nearEnemy)send(group,'advance',at);
+    else send(group,'move',at);
+  }
+}
 function fieldTap(p,isTouch=false){
   const atRaw=worldPos(p),at=point(clamp(atRaw.x,16,W-16),clamp(atRaw.y,16,H-16));
   const group=view(),b=entityAt(atRaw,isTouch);
+  // В стиле «Вовандепола» на ПК ЛКМ без активного режима отвечает только за выбор/снятие выделения (приказы — на ПКМ).
+  if(!isTouch&&isVova()&&!mode){
+    if(b&&b.team===me){
+      if(b.parent){select([game.get(b.parent)]);audio.play('ok');return;}
+      if(isArmy(b)&&lastTap&&lastTap.kind===b.kind&&elapsed-lastTap.time<.36){
+        select(game.all.filter(q=>q.kind===b.kind&&q.race===b.race&&q.team===me&&inScreen(q)&&!q.parent));
+      }else select([b]);
+      lastTap={kind:b.kind,time:elapsed};audio.play('ok');return;
+    }
+    if(b&&b.team!==me&&game.allied(b.team,me)){
+      toast('Союзник · '+TEAM[b.team]+' · '+game.name(b.kind,b.team,b.race),LIME);
+      return;
+    }
+    if(group.length){select([]);audio.play('ok');}
+    return;
+  }
   if(mode==='creativePlace'){
     const cr=game.s.creative||{},pt=cr.placeTeam||0;
     const pr=validRace(cr.placeRace)?cr.placeRace:game.s.races[pt];
@@ -462,6 +555,7 @@ function down(ev){
 }
 function move(ev){
   const p=loc(ev);
+  if(ev.pointerType==='mouse'){mousePos.x=p.x;mousePos.y=p.y;mousePos.inside=true;}
   if(!pointers.has(ev.pointerId)){
     if((mode==='place'||mode==='creativePlace')&&ev.pointerType==='mouse')cursor=worldPos(p);
     return;
@@ -479,7 +573,7 @@ function move(ev){
   }
   const a=drag.start;
   if(!drag.moved&&Math.hypot(p.x-a.x,p.y-a.y)<(drag.isMouse?9:13))return;
-  // На ПК: зажатая ЛКМ выделяет юнитов рамкой; зажатая ПКМ / СКМ перемещает камеру.
+  // На ПК: зажатая ЛКМ выделяет юнитов рамкой; СКМ (и ПКМ в стиле Даняндепола) перемещает камеру.
   // На сенсорном экране: перетаскивание двигает камеру, удержание 340 мс открывает рамку.
   if(!marquee&&!drag.moved&&!drag.button&&!mode&&
      ((drag.isMouse&&drag.mouseBtn===0)||(!drag.isMouse&&performance.now()-drag.at>340)))
@@ -489,7 +583,7 @@ function move(ev){
     if(drag.button.id==='map')mapPan(p);
     else if(!hit(p)||hit(p).id!==pressed)pressed='';
   }else if(marquee){marquee.x2=p.x;marquee.y2=p.y;}
-  else centerOn({x:cam.x-(p.x-drag.prev.x)/z,y:cam.y-(p.y-drag.prev.y)/z});
+  else if(!(drag.isMouse&&drag.mouseBtn===2&&isVova()))centerOn({x:cam.x-(p.x-drag.prev.x)/z,y:cam.y-(p.y-drag.prev.y)/z});
   drag.prev=p;
 }
 function up(ev){
@@ -508,11 +602,13 @@ function up(ev){
     else if(old.isMouse&&!modal&&view().length&&performance.now()-old.at<185&&Math.hypot(x2-x,y2-y)<26){
       fieldTap(p,false);
     }else toast('В рамке нет юнитов',GOLD);
-  }else if(old.mouseBtn===2&&!old.moved&&!modal){
+  }else if(old.mouseBtn===2&&(!old.moved||isVova())&&!modal){
     if(mapBox&&p.x>=mapBox.x&&p.x<=mapBox.x+mapBox.w&&p.y>=mapBox.y&&p.y<=mapBox.y+mapBox.h){
       sendMapPing(p);
     }else if(mode){clearMode();audio.play('ok');}
-    else if(view().length){select([]);audio.play('ok');}
+    else if(isVova()){
+      if(view().length)fieldOrder(p,false);
+    }else if(view().length){select([]);audio.play('ok');}
   }else if(old.mouseBtn===1||(old.mouseBtn===2&&old.moved)){
     // Camera pan only.
   }else if(old.button){
@@ -590,14 +686,25 @@ function nextFrame(now){
       }
       if(elapsed-lastSave>4)save();
     }
-    if(!modal&&keysDown.size){
-      const panSpeed=540/Math.max(.5,z)*dt;
+    if(!modal&&(keysDown.size||(isVova()&&mousePos.inside))){
       let kx=0,ky=0;
       if(keysDown.has('ArrowLeft')||keysDown.has('KeyA'))kx-=1;
       if(keysDown.has('ArrowRight')||keysDown.has('KeyD'))kx+=1;
       if(keysDown.has('ArrowUp')||keysDown.has('KeyW'))ky-=1;
       if(keysDown.has('ArrowDown')||keysDown.has('KeyS'))ky+=1;
-      if(kx||ky)centerOn({x:cam.x+kx*panSpeed,y:cam.y+ky*panSpeed});
+      if(kx||ky){
+        const panSpeed=540/Math.max(.5,z)*dt;
+        centerOn({x:cam.x+kx*panSpeed,y:cam.y+ky*panSpeed});
+      }else if(isVova()&&mousePos.inside&&!marquee){
+        const edge=Math.max(14,Math.min(sw,sh)*.026);
+        let ex=0,ey=0;
+        if(mousePos.x<=edge)ex=-1;else if(mousePos.x>=sw-edge)ex=1;
+        if(mousePos.y<=edge)ey=-1;else if(mousePos.y>=sh-edge)ey=1;
+        if(ex||ey){
+          const panSpeed=520*ctrlPrefs.edgeSens/Math.max(.5,z)*dt;
+          centerOn({x:cam.x+ex*panSpeed,y:cam.y+ey*panSpeed});
+        }
+      }
     }
     if(drag&&!drag.button&&!drag.moved&&!mode&&!marquee&&drag.mouseBtn===0&&performance.now()-drag.at>340){
       const a=drag.start; marquee={x:a.x,y:a.y,x2:a.x+1,y2:a.y+1};
@@ -633,6 +740,8 @@ async function init(){
     canvas.addEventListener('pointermove',move);
     canvas.addEventListener('pointerup',up);
     canvas.addEventListener('pointercancel',resetTouches);
+    canvas.addEventListener('pointerleave',()=>{mousePos.inside=false;});
+    window.addEventListener('blur',()=>{mousePos.inside=false;});
     canvas.addEventListener('contextmenu',e=>e.preventDefault());
     canvas.addEventListener('wheel',e=>{
       e.preventDefault();if(!modal)zoomAt(Math.exp(-clamp(e.deltaY,-260,260)*.0015),loc(e));

@@ -836,10 +836,10 @@ function modalView(){
   if(modal==='creative'){withPanelScale(742,516,creativeMenu);return;}
   if(['lan','join','lobby','connecting','netMenu','leave'].includes(modal)){
     hits=[];zone('shade',0,0,sw,sh,null);fill(0,0,sw,sh,'#020c1ccc');
-    withPanelScale(modal==='lobby'?732:596,modal==='lobby'?550:modal==='netMenu'?508:432,networkMenu);return;
+    withPanelScale(modal==='lobby'?732:596,modal==='lobby'?550:modal==='netMenu'?608:432,networkMenu);return;
   }
   const help=modal==='help';
-  const w=help?624:500,h=help?432:modal==='pause'?508:390;
+  const w=help?624:500,h=help?432:modal==='pause'?582:390;
   hits=[];zone('shade',0,0,sw,sh,null);
   fill(0,0,sw,sh,'#020c1ccc');
   withPanelScale(w+8,h+8,()=>{
@@ -965,12 +965,15 @@ function modalView(){
     action('shaders',shaders.label(),t+215,()=>{shaders.toggle();lastView='';},shaders.level>=2,x+1,166);
     action('sound',audio.on?'Звук вкл.':'Звук выкл.',t+270,()=>{audio.toggle();audio.play('ok');save();},false,x-167,bridge?157:334);
     if(bridge)action('lan','Игра по сети',t+270,()=>lan.enter(),true,x+1,166);
-    drawVolSlider('volMusic',x-167,t+298,334,30,'Музыка',audio.musicVol,CYAN,v=>audio.setMusicVol(v));
-    drawVolSlider('volSfx',x-167,t+333,334,30,'Эффекты',audio.sfxVol,GOLD,v=>audio.setSfxVol(v));
-    drawVolSlider('volPing',x-167,t+368,334,30,'Пинги',audio.pingVol,LIME,v=>audio.setPingVol(v));
-    btn('creativePause',x-167,t+406,334,40,()=>openCreative(),GOLD);
-    label(isCr?'Творческий пульт':'Включить творческий режим',x,t+426,17,GOLD,'center','Exo',316);
-    action('new','Новая игра',t+468,()=>openModal('level'));
+    drawVolSlider('volMusic',x-167,t+298,334,29,'Музыка',audio.musicVol,CYAN,v=>audio.setMusicVol(v));
+    drawVolSlider('volSfx',x-167,t+331,334,29,'Эффекты',audio.sfxVol,GOLD,v=>audio.setSfxVol(v));
+    drawVolSlider('volPing',x-167,t+364,334,29,'Пинги',audio.pingVol,LIME,v=>audio.setPingVol(v));
+    btn('ctrlStyle',x-167,t+398,334,34,()=>toggleCtrlStyle(),isVova()?CYAN:'');
+    label('Стиль: '+(isVova()?'Вовандепола (ПКМ + край)':'Даняндепола'),x,t+415,15.5,isVova()?CYAN:WHITE,'center','Russo',318);
+    drawVolSlider('edgeSens',x-167,t+437,334,29,'Край экрана',(ctrlPrefs.edgeSens-.2)/1.8,isVova()?CYAN:DIM,v=>setEdgeSens(v));
+    btn('creativePause',x-167,t+472,334,40,()=>openCreative(),GOLD);
+    label(isCr?'Творческий пульт':'Включить творческий режим',x,t+492,17,GOLD,'center','Exo',316);
+    action('new','Новая игра',t+542,()=>openModal('level'));
   }else{
     let winLine=modal==='win'?'Штаб противника уничтожен':'Ваш штаб уничтожен';
     if(lan.playing&&game.s.winner>=0){
