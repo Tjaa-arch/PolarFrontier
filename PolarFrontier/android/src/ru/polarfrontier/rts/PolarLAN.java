@@ -40,7 +40,7 @@ import javax.crypto.spec.SecretKeySpec;
 public final class PolarLAN {
     static final int PORT = 34719;
     private static final int MAGIC = 0x50465206; // "PFR" protocol 6
-    private static final int STATE = 512 * 1024, COMMAND = 4096;
+    private static final int STATE = 1024 * 1024, COMMAND = 4096;
     private static final int SNAPSHOT = 4096, TIMEOUT = 10000, PING = 2000;
 
     private final ExecutorService control = Executors.newSingleThreadExecutor();
@@ -504,8 +504,11 @@ public final class PolarLAN {
         final Socket socket;
         final DataInputStream input;
         final DataOutputStream output;
+        final Inflater inflater;
+        final Deflater deflater;
         final ArrayDeque<String> out = new ArrayDeque<>();
         boolean visible;
+        boolean started;
         volatile boolean done;
         volatile long writing;
         int id;
@@ -520,8 +523,13 @@ public final class PolarLAN {
             OutputStream out = socket.getOutputStream();
             if (session.relay != null) {
                 // Snapshots are repetitive JSON. Compression keeps a big battle within a home uplink.
-                in = new InflaterInputStream(in, new Inflater(), 8192);
-                out = new DeflaterOutputStream(out, new Deflater(Deflater.BEST_SPEED), 8192, true);
+                inflater = new Inflater();
+                deflater = new Deflater(Deflater.BEST_SPEED);
+                in = new InflaterInputStream(in, inflater, 8192);
+                out = new DeflaterOutputStream(out, deflater, 8192, true);
+            } else {
+                inflater = null;
+                deflater = null;
             }
             input = new DataInputStream(new BufferedInputStream(in));
             output = new DataOutputStream(new BufferedOutputStream(out));
@@ -529,6 +537,7 @@ public final class PolarLAN {
 
         void start(int id) {
             this.id = id;
+            started = true;
             async("write", this::writer);
             async("read", this::reader);
         }
@@ -551,7 +560,13 @@ public final class PolarLAN {
         void stop() {
             done = true;
             dispose(socket);
-            synchronized (this) { notifyAll(); }
+            synchronized (this) {
+                if (!started) {
+                    if (inflater != null) inflater.end();
+                    if (deflater != null) deflater.end();
+                }
+                notifyAll();
+            }
         }
 
         private void writer() {
@@ -574,6 +589,8 @@ public final class PolarLAN {
                 }
             } catch (IOException | InterruptedException closed) {
                 session.lost(this);
+            } finally {
+                if (deflater != null) deflater.end();
             }
         }
 
@@ -601,6 +618,8 @@ public final class PolarLAN {
                 }
             } catch (IOException closed) {
                 session.lost(this);
+            } finally {
+                if (inflater != null) inflater.end();
             }
         }
     }

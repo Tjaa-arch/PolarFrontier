@@ -154,12 +154,12 @@ class Navigation {
   clear(a,b){
     let i=gridIndex(a);
     const end=gridIndex(b),mask=this.mask;
-    if(mask[i]||mask[end])return false;
+    if(!(i>=0&&end>=0)||mask[i]||mask[end])return false;
     const dx=Math.abs(b.x-a.x),dy=Math.abs(b.y-a.y);
     const sx=b.x>a.x?1:-1,sy=b.y>a.y?1:-1;
     const ex=end%NX,ey=Math.floor(end/NX);
-    let x=i%NX,y=Math.floor(i/NX);
-    while(i!==end){
+    let x=i%NX,y=Math.floor(i/NX),steps=NX+NY+4;
+    while(i!==end&&--steps>0){
       const tx=x===ex?Infinity:Math.abs((x+(sx>0?1:0))*CELL-a.x)*dy;
       const ty=y===ey?Infinity:Math.abs((y+(sy>0?1:0))*CELL-a.y)*dx;
       if(tx===ty&&(mask[i+sx]||mask[i+sy*NX]))return false;
@@ -167,7 +167,7 @@ class Navigation {
       if(ty<=tx){y+=sy;i+=sy*NX;}
       if(mask[i])return false;
     }
-    return true;
+    return i===end;
   }
   free(p,from=p){
     const id=gridIndex(p);
@@ -228,7 +228,7 @@ class Navigation {
         // cannot cut across the edge of a lake on its way to the first bend.
         const anchor=escape||a;
         const trail=[dest];let tail=dest;
-        while(n!==start){
+        while(n!==start&&trail.length<4096){
           const parent=prev[n];
           if(!this.clear(tail,parent===start?anchor:points[parent])){
             trail.push(points[n]);tail=points[n];
@@ -2021,6 +2021,11 @@ class Match {
     }
   }
   emit(type,b,fields,life){
+    if(this.effects.length>=240){
+      if(type==='spark'||type==='shot')return;
+      const drop=this.effects.findIndex(f=>f.type==='spark'||f.type==='shot');
+      this.effects.splice(drop>=0?drop:0,1);
+    }
     this.effects.push({type,x:b.x,y:b.y,t:0,life,...fields});
   }
   notify(text,sound='ok',team=0){this.events.push({text,sound,team});}
@@ -3084,7 +3089,8 @@ class Match {
         else{
           const ang=this.s.time*1.35+e.id*.7,rad=units[b.kind].r+14;
           const dest=point(clamp(b.x+rad*Math.cos(ang),20,W-20),clamp(b.y+rad*YS*Math.sin(ang),20,H-20));
-          e.repath=0;this.walk(e,dest,dt,4);
+          if(e.repath<=0)e.repath=.25;
+          this.walk(e,dest,dt,4);
           e.dir=heading(e,b);
           if(Math.floor(this.s.time*5)%2===0&&Math.random()<.18)this.emit('spark',point(b.x+(e.x-b.x)*.45,b.y+(e.y-b.y)*.45-10),{heavy:false,seed:e.id},.18);
         }

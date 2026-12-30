@@ -56,7 +56,7 @@ import javax.crypto.spec.SecretKeySpec;
 public final class PolarFrontierPC {
     static final int LAN_PORT = 34719;
     private static final int MAGIC = 0x50465206; // "PFR" protocol 6 (identical to Android PolarLAN)
-    private static final int STATE = 512 * 1024;
+    private static final int STATE = 1024 * 1024;
     private static final int COMMAND = 4096;
     private static final int SNAPSHOT = 4096;
     private static final int TIMEOUT = 10000;
@@ -68,14 +68,44 @@ public final class PolarFrontierPC {
         "  if (window.PolarLAN) return;\n" +
         "  let active = false;\n" +
         "  let polling = false;\n" +
+        "  let flushing = false;\n" +
         "  const queue = [];\n" +
-        "  let chain = Promise.resolve();\n" +
-        "  function post(url, body) {\n" +
-        "    chain = chain.then(() => fetch(url, {\n" +
-        "      method: 'POST',\n" +
-        "      headers: {'Content-Type': 'text/plain; charset=utf-8'},\n" +
-        "      body: body == null ? '' : String(body)\n" +
-        "    })).catch(() => {});\n" +
+        "  const sendQueue = [];\n" +
+        "  function enqueuePost(url, body, coalesceKey) {\n" +
+        "    const payload = body == null ? '' : String(body);\n" +
+        "    if (coalesceKey) {\n" +
+        "      for (let i = sendQueue.length - 1; i >= 0; i--) {\n" +
+        "        if (sendQueue[i].key === coalesceKey) {\n" +
+        "          sendQueue[i].url = url;\n" +
+        "          sendQueue[i].body = payload;\n" +
+        "          flush();\n" +
+        "          return;\n" +
+        "        }\n" +
+        "      }\n" +
+        "    }\n" +
+        "    if (sendQueue.length >= 64) {\n" +
+        "      const drop = sendQueue.findIndex(item => item.key);\n" +
+        "      sendQueue.splice(drop >= 0 ? drop : 0, 1);\n" +
+        "    }\n" +
+        "    sendQueue.push({url, body: payload, key: coalesceKey || ''});\n" +
+        "    flush();\n" +
+        "  }\n" +
+        "  async function flush() {\n" +
+        "    if (flushing) return;\n" +
+        "    flushing = true;\n" +
+        "    while (sendQueue.length) {\n" +
+        "      const item = sendQueue.shift();\n" +
+        "      try {\n" +
+        "        const res = await fetch(item.url, {\n" +
+        "          method: 'POST',\n" +
+        "          cache: 'no-store',\n" +
+        "          headers: {'Content-Type': 'text/plain; charset=utf-8'},\n" +
+        "          body: item.body\n" +
+        "        });\n" +
+        "        if (res && res.body) await res.arrayBuffer().catch(() => {});\n" +
+        "      } catch (e) {}\n" +
+        "    }\n" +
+        "    flushing = false;\n" +
         "  }\n" +
         "  function ask(url, form) {\n" +
         "    return fetch(url, {method: 'POST', cache: 'no-store', body: new URLSearchParams(form || {})}).then(r => {\n" +
@@ -92,22 +122,38 @@ public final class PolarFrontierPC {
         "        const txt = await res.text();\n" +
         "        if (txt && txt !== '[]') {\n" +
         "          const list = JSON.parse(txt);\n" +
-        "          if (Array.isArray(list) && list.length) queue.push(...list);\n" +
+        "          if (Array.isArray(list) && list.length) {\n" +
+        "            for (let i = 0; i < list.length; i++) {\n" +
+        "              const ev = list[i];\n" +
+        "              if (ev && ev.type === 'data' && typeof ev.data === 'string' && ev.data.length > 4096) {\n" +
+        "                for (let j = queue.length - 1; j >= 0; j--) {\n" +
+        "                  const q = queue[j];\n" +
+        "                  if (q && q.type === 'data' && q.id === ev.id && typeof q.data === 'string' && q.data.length > 4096) {\n" +
+        "                    queue.splice(j, 1);\n" +
+        "                  }\n" +
+        "                }\n" +
+        "              }\n" +
+        "              if (queue.length >= 128) queue.shift();\n" +
+        "              queue.push(ev);\n" +
+        "            }\n" +
+        "          }\n" +
         "        }\n" +
         "      }\n" +
         "    } catch (e) {}\n" +
         "    polling = false;\n" +
         "  }\n" +
         "  setInterval(() => { if (active) pump(); }, 30);\n" +
-        "  setInterval(() => { fetch('/api/ping', {cache: 'no-store'}).catch(() => {}); }, 2500);\n" +
+        "  setInterval(() => {\n" +
+        "    fetch('/api/ping', {cache: 'no-store'}).then(r => r.arrayBuffer()).catch(() => {});\n" +
+        "  }, 2500);\n" +
         "  window.addEventListener('beforeunload', () => {\n" +
         "    if (navigator.sendBeacon) navigator.sendBeacon('/api/quit', '1');\n" +
         "  });\n" +
         "  window.PolarLAN = {\n" +
-        "    host() { active = true; queue.length = 0; post('/api/lan/host', ''); setTimeout(pump, 40); },\n" +
-        "    join(ip) { active = true; queue.length = 0; post('/api/lan/join', ip || ''); setTimeout(pump, 40); },\n" +
-        "    hostOnline(address, key) { active = true; queue.length = 0; post('/api/online/host', new URLSearchParams({address, secret: key})); setTimeout(pump, 40); },\n" +
-        "    joinOnline(address, code) { active = true; queue.length = 0; post('/api/online/join', new URLSearchParams({address, secret: code})); setTimeout(pump, 40); },\n" +
+        "    host() { active = true; queue.length = 0; sendQueue.length = 0; enqueuePost('/api/lan/host', ''); setTimeout(pump, 40); },\n" +
+        "    join(ip) { active = true; queue.length = 0; sendQueue.length = 0; enqueuePost('/api/lan/join', ip || ''); setTimeout(pump, 40); },\n" +
+        "    hostOnline(address, key) { active = true; queue.length = 0; sendQueue.length = 0; enqueuePost('/api/online/host', new URLSearchParams({address, secret: key})); setTimeout(pump, 40); },\n" +
+        "    joinOnline(address, code) { active = true; queue.length = 0; sendQueue.length = 0; enqueuePost('/api/online/join', new URLSearchParams({address, secret: code})); setTimeout(pump, 40); },\n" +
         "    // Promises. Only the PC version can install a server.\n" +
         "    vps: {\n" +
         "      start(form) { return ask('/api/vps/start', form); },\n" +
@@ -116,9 +162,13 @@ public final class PolarFrontierPC {
         "      cancel() { return ask('/api/vps/cancel'); },\n" +
         "      check(address, key) { return ask('/api/online/check', {address, secret: key}); }\n" +
         "    },\n" +
-        "    close() { active = false; queue.length = 0; post('/api/lan/close', ''); },\n" +
-        "    lock() { post('/api/lan/lock', ''); },\n" +
-        "    send(to, data) { post('/api/lan/send?to=' + encodeURIComponent(String(to)), data || ''); },\n" +
+        "    close() { active = false; queue.length = 0; sendQueue.length = 0; enqueuePost('/api/lan/close', ''); },\n" +
+        "    lock() { enqueuePost('/api/lan/lock', ''); },\n" +
+        "    send(to, data) {\n" +
+        "      const s = data || '';\n" +
+        "      const key = s.length > 4096 ? ('snap:' + to) : '';\n" +
+        "      enqueuePost('/api/lan/send?to=' + encodeURIComponent(String(to)), s, key);\n" +
+        "    },\n" +
         "    poll() {\n" +
         "      if (!queue.length) return '[]';\n" +
         "      const out = queue.splice(0, queue.length);\n" +
@@ -163,7 +213,7 @@ public final class PolarFrontierPC {
             }
             server = bound;
         }
-        server.setExecutor(Executors.newCachedThreadPool(r -> {
+        server.setExecutor(Executors.newFixedThreadPool(8, r -> {
             Thread t = new Thread(r, "PolarPC-HTTP");
             t.setDaemon(true);
             return t;
@@ -959,8 +1009,11 @@ public final class PolarFrontierPC {
             final Socket socket;
             final DataInputStream input;
             final DataOutputStream output;
+            final Inflater inflater;
+            final Deflater deflater;
             final ArrayDeque<String> out = new ArrayDeque<>();
             boolean visible;
+            boolean started;
             volatile boolean done;
             volatile long writing;
             int id;
@@ -975,8 +1028,13 @@ public final class PolarFrontierPC {
                 OutputStream out = socket.getOutputStream();
                 if (session.relay != null) {
                     // Snapshots are repetitive JSON. Compression keeps a big battle within a home uplink.
-                    in = new InflaterInputStream(in, new Inflater(), 8192);
-                    out = new DeflaterOutputStream(out, new Deflater(Deflater.BEST_SPEED), 8192, true);
+                    inflater = new Inflater();
+                    deflater = new Deflater(Deflater.BEST_SPEED);
+                    in = new InflaterInputStream(in, inflater, 8192);
+                    out = new DeflaterOutputStream(out, deflater, 8192, true);
+                } else {
+                    inflater = null;
+                    deflater = null;
                 }
                 input = new DataInputStream(new BufferedInputStream(in));
                 output = new DataOutputStream(new BufferedOutputStream(out));
@@ -984,6 +1042,7 @@ public final class PolarFrontierPC {
 
             void start(int id) {
                 this.id = id;
+                started = true;
                 async("write", this::writer);
                 async("read", this::reader);
             }
@@ -1006,7 +1065,13 @@ public final class PolarFrontierPC {
             void stop() {
                 done = true;
                 dispose(socket);
-                synchronized (this) { notifyAll(); }
+                synchronized (this) {
+                    if (!started) {
+                        if (inflater != null) inflater.end();
+                        if (deflater != null) deflater.end();
+                    }
+                    notifyAll();
+                }
             }
 
             private void writer() {
@@ -1029,6 +1094,8 @@ public final class PolarFrontierPC {
                     }
                 } catch (IOException | InterruptedException closed) {
                     session.lost(this);
+                } finally {
+                    if (deflater != null) deflater.end();
                 }
             }
 
@@ -1056,6 +1123,8 @@ public final class PolarFrontierPC {
                     }
                 } catch (IOException closed) {
                     session.lost(this);
+                } finally {
+                    if (inflater != null) inflater.end();
                 }
             }
         }

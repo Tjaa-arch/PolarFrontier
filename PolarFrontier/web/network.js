@@ -175,6 +175,7 @@ const lan={
   leave(reason=''){
     if(this.active)bridge.close();
     this.active=false;this.playing=false;this.role='';this.ip='';this.slots=[];this.seats=[];this.target=-1;
+    if(game?.effects)game.effects.length=0;
     if(this.backup){
       const b=this.backup;
       me=0;configureMap(b.game.s.players||2,b.game.s.area,b.game.s.spawnSeed||0,b.game.s.oreSeed||0);game=b.game;syncBasePos(game.s.spawns);selected=b.selected;speed=b.speed;
@@ -248,12 +249,32 @@ const lan={
     resetTouches();cameraStart();closeModal();toast(TEAM[t]+' · '+game.race(t).name,PAINT[t]);
   },
   broadcast(){
-    const fx=game.effects.filter(f=>!f.sent&&f.type!=='waypoint'&&f.type!=='target');
-    for(const f of fx)f.sent=true;
+    this.lastSync=elapsed;
+    let hasGuests=false;
+    for(let t=1;t<this.slots.length;t++)if(this.slots[t]>0){hasGuests=true;break;}
+    if(!hasGuests)return;
+    const rawFx=game.effects.filter(f=>!f.sent&&f.type!=='waypoint'&&f.type!=='target');
+    for(const f of rawFx)f.sent=true;
+    let fx=rawFx;
+    if(fx.length>50){
+      const hi=[],lo=[];
+      for(const f of fx){
+        if(f.type==='spark'||f.type==='shot')lo.push(f);
+        else hi.push(f);
+      }
+      fx=hi.concat(lo.slice(-(Math.max(0,50-hi.length)))).slice(0,50);
+    }
+    const r1=v=>Math.round(v*10)/10;
     // Paths and cooldown bookkeeping stay on the host.
     const bodies=game.all.map(b=>{
       const {trail,repath,pace,...unit}=b;
-      unit.x=Math.round(unit.x*10)/10;unit.y=Math.round(unit.y*10)/10;
+      unit.x=r1(unit.x);unit.y=r1(unit.y);unit.hp=r1(unit.hp);
+      if(unit.shield!==undefined)unit.shield=r1(unit.shield);
+      if(unit.energy!==undefined)unit.energy=r1(unit.energy);
+      if(unit.cooldown)unit.cooldown=r1(unit.cooldown);
+      if(unit.prod)unit.prod=r1(unit.prod);
+      if(unit.mining)unit.mining=r1(unit.mining);
+      if(unit.lastHit!==undefined)unit.lastHit=r1(unit.lastHit);
       return unit;
     });
     const seq=++this.sequence;
@@ -267,7 +288,6 @@ const lan={
       const state={...publicState,bodies:known};
       this.send(peerId,{op:'state',n:seq,slots:this.slots,state,fx});
     }
-    this.lastSync=elapsed;
   },
   snapshot(m){
     const s=m.state;
@@ -315,6 +335,10 @@ const lan={
     this.latest=m.n;this.received=elapsed;
     for(const f of m.fx){
       if(f.type==='income'&&f.team!==t)continue;
+      if(game.effects.length>=240){
+        if(f.type==='spark'||f.type==='shot')continue;
+        game.effects.shift();
+      }
       f.processed=false;game.effects.push(f);
     }
   },

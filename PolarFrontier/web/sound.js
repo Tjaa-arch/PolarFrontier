@@ -231,9 +231,9 @@ const audio={
   tone(hz,end,dur,vol,type='sine',delay=0){
     const c=this.ctx, start=c.currentTime+delay, gain=c.createGain();
     const src=type==='noise'?c.createBufferSource():c.createOscillator();
-    let f;
+    let f,filter=null;
     if(type==='noise'){
-      const filter=c.createBiquadFilter(); filter.type='lowpass'; f=filter.frequency;
+      filter=c.createBiquadFilter(); filter.type='lowpass'; f=filter.frequency;
       src.buffer=this.noise;src.connect(filter);filter.connect(gain);
     }else{
       src.type=type; f=src.frequency; src.connect(gain);
@@ -242,10 +242,16 @@ const audio={
     gain.gain.setValueAtTime(.0001,start);
     gain.gain.exponentialRampToValueAtTime(vol,start+.004);
     gain.gain.exponentialRampToValueAtTime(.0001,start+dur);
-    gain.connect(this.master); src.start(start);src.stop(start+dur+.005);
+    gain.connect(this.master);
+    src.onended=()=>{
+      try{src.disconnect();}catch(e){}
+      if(filter)try{filter.disconnect();}catch(e){}
+      try{gain.disconnect();}catch(e){}
+    };
+    src.start(start);src.stop(start+dur+.005);
   },
   play(name){
-    if(!this.on||this.sfxVol<=0.001||!this.ctx||this.ctx.state==='closed')return;
+    if(!this.on||this.sfxVol<=0.001||!this.ctx||this.ctx.state!=='running')return;
     const t=this.ctx.currentTime;
     if(t-(this.last[name]||-1)<.06)return;
     this.last[name]=t;

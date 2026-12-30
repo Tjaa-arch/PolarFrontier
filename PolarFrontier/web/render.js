@@ -696,14 +696,15 @@ function drawEntity(e){
 // dozens of moving sight sources, all with the same small radius.
 const visionMasks=new Map();
 function visionMask(v){
-  if(visionMasks.has(v))return visionMasks.get(v);
-  const stamp=document.createElement('canvas'),r=Math.ceil(v*1.2);
+  const key=Math.max(1,Math.round(v));
+  if(visionMasks.has(key))return visionMasks.get(key);
+  const stamp=document.createElement('canvas'),r=Math.ceil(key*1.2);
   stamp.width=stamp.height=2*r;
   const layer=stamp.getContext('2d');
-  const g=layer.createRadialGradient(r,r,v*.68,r,r,v*1.16);
+  const g=layer.createRadialGradient(r,r,key*.68,r,r,key*1.16);
   g.addColorStop(0,'#000');g.addColorStop(1,'#0000');
   layer.fillStyle=g;layer.fillRect(0,0,r*2,r*2);
-  visionMasks.set(v,stamp);
+  visionMasks.set(key,stamp);
   return stamp;
 }
 function fogLayer(){
