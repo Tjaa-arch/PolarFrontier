@@ -1,38 +1,70 @@
 'use strict';
 const canvas=document.getElementById('stage'), c=canvas.getContext('2d',{alpha:false});
 const TAU=Math.PI*2, WHITE='#edf7ff', CYAN='#58eeff', GOLD='#ffca65', RED='#ff7165', DIM='#a6bed2', LIME='#70f7a4';
-const art={}, fog=document.createElement('canvas'), shroud=document.createElement('canvas'), shroudVis=document.createElement('canvas');
+const art={}, fog=document.createElement('canvas'), shroud=document.createElement('canvas'), shroudScreen=document.createElement('canvas'), shroudMini=document.createElement('canvas');
 fog.width=W/5;fog.height=H/5;
 shroud.width=W/5;shroud.height=H/5;
-shroudVis.width=W/5;shroudVis.height=H/5;
-const fc=fog.getContext('2d'), sc=shroud.getContext('2d'), svc=shroudVis.getContext('2d');
-let shroudMatch=null, mistTile=null;
-function ensureMistTile(){
-  if(mistTile)return mistTile;
-  const t=document.createElement('canvas');
-  t.width=t.height=256;
-  const mc=t.getContext('2d');
-  mc.fillStyle='#2b3440';
-  mc.fillRect(0,0,256,256);
-  // Процедурные мягкие слои стелющегося серого тумана (бесшовный тайл 256×256).
-  let s=1337;
-  const rnd=()=>{s=(s*1664525+1013904223)>>>0;return s/4294967296;};
-  const cols=['rgba(150,165,180,.14)','rgba(115,130,145,.16)','rgba(72,84,98,.18)','rgba(185,198,212,.09)'];
-  for(let i=0;i<64;i++){
-    const px=rnd()*256, py=rnd()*256, r=28+rnd()*56, col=cols[i%cols.length];
-    for(const ox of [-256,0,256])for(const oy of [-256,0,256]){
-      if(px+ox+r<0||px+ox-r>256||py+oy+r<0||py+oy-r>256)continue;
-      const g=mc.createRadialGradient(px+ox,py+oy,r*.1,px+ox,py+oy,r);
-      g.addColorStop(0,col);g.addColorStop(1,'rgba(43,52,64,0)');
-      mc.fillStyle=g;mc.beginPath();mc.arc(px+ox,py+oy,r,0,TAU);mc.fill();
+shroudMini.width=164;shroudMini.height=100;
+const fc=fog.getContext('2d'), sc=shroud.getContext('2d'), ssc=shroudScreen.getContext('2d'), smc=shroudMini.getContext('2d');
+let shroudMatch=null, mistBase=null, mistWisps=null;
+const playerNoFog=()=>Boolean(game?.isCreativeOwner?.(me)&&game.s?.creative?.noFog);
+function ensureMistSprites(){
+  if(mistBase&&mistWisps)return;
+  const N=384;
+  // Бесшовный периодический фрактальный шум (fBM) для чётких живых очертаний полярных облаков и тумана.
+  const hash=(ix,iy,p,seed)=>{
+    const x=((ix%p)+p)%p, y=((iy%p)+p)%p;
+    let h=(x*374761393+y*668265263+seed*1442695041)|0;
+    h=Math.imul(h^(h>>>13),1274126177);
+    return ((h^(h>>>16))>>>0)/4294967296;
+  };
+  const vnoise=(u,v,p,seed)=>{
+    const x=u*p, y=v*p, ix=Math.floor(x), iy=Math.floor(y);
+    let fx=x-ix, fy=y-iy;
+    fx=fx*fx*(3-2*fx); fy=fy*fy*(3-2*fy);
+    const a=hash(ix,iy,p,seed), b=hash(ix+1,iy,p,seed);
+    const c0=hash(ix,iy+1,p,seed), d=hash(ix+1,iy+1,p,seed);
+    return (a+(b-a)*fx)*(1-fy)+(c0+(d-c0)*fx)*fy;
+  };
+  const fbm=(u,v,seed)=>{
+    return vnoise(u,v,4,seed)*.46+vnoise(u,v,8,seed+11)*.28+vnoise(u,v,16,seed+23)*.15+vnoise(u,v,32,seed+37)*.08+vnoise(u,v,64,seed+53)*.03;
+  };
+  const baseCv=document.createElement('canvas');
+  baseCv.width=baseCv.height=N;
+  const bc=baseCv.getContext('2d'), bImg=bc.createImageData(N,N), bd=bImg.data;
+  const wispCv=document.createElement('canvas');
+  wispCv.width=wispCv.height=N;
+  const wc=wispCv.getContext('2d'), wImg=wc.createImageData(N,N), wd=wImg.data;
+  for(let y=0;y<N;y++){
+    const v=y/N;
+    for(let x=0;x<N;x++){
+      const u=x/N, idx=(y*N+x)*4;
+      // Доменное искажение даёт выразительные закрученные очертания клубов тумана.
+      const wx=fbm(u+.17,v+.31,7)-.5, wy=fbm(u+.63,v+.11,19)-.5;
+      const n=fbm(u+wx*.16,v+wy*.16,3);
+      const ridge=1-Math.abs(fbm(u+wx*.22,v+wy*.22,41)*2-1);
+      const outline=Math.pow(clamp(ridge,0,1),3.2);
+      const cloud=clamp((n-.24)*1.75,0,1);
+      // Глубокий полярно-синий фон в просветах → серо-сизые клубы → светлые морозные кромки тумана.
+      bd[idx]=Math.round(13+cloud*42+outline*88);
+      bd[idx+1]=Math.round(23+cloud*56+outline*108);
+      bd[idx+2]=Math.round(37+cloud*68+outline*122);
+      bd[idx+3]=255;
+
+      // Второй прозрачный слой — чёткие плывущие волокна и очертания верхнего тумана.
+      const w2=fbm(u-wy*.19,v+wx*.19,71);
+      const r2=1-Math.abs(w2*2-1);
+      const strand=Math.pow(clamp((r2-.42)/.58,0,1),2.1);
+      wd[idx]=188; wd[idx+1]=216; wd[idx+2]=238;
+      wd[idx+3]=Math.round(strand*115);
     }
   }
-  mistTile=t;
-  return t;
+  bc.putImageData(bImg,0,0);
+  wc.putImageData(wImg,0,0);
+  mistBase=baseCv; mistWisps=wispCv;
 }
 function resetShroud(){
   shroud.width=W/5;shroud.height=H/5;
-  shroudVis.width=W/5;shroudVis.height=H/5;
   sc.globalCompositeOperation='source-over';
   sc.fillStyle='#000';
   sc.fillRect(0,0,shroud.width,shroud.height);
@@ -757,25 +789,47 @@ function fogLayer(){
   c.imageSmoothingEnabled=true;
   c.drawImage(fog,0,0,W,H);
 }
-function shroudLayer(){
+function shroudLayer(origin,end){
   if(shroudMatch!==game||shroud.width!==W/5||shroud.height!==H/5)resetShroud();
-  const sw0=shroudVis.width, sh0=shroudVis.height;
-  const tile=ensureMistTile();
-  svc.globalCompositeOperation='source-over';
-  svc.fillStyle='#26303b';
-  svc.fillRect(0,0,sw0,sh0);
-  // Два медленно плывущих слоя серого тумана поверх неразведанной зоны.
-  const ox1=((elapsed*4.2)%256+256)%256, oy1=((elapsed*1.6)%256+256)%256;
-  const ox2=((-elapsed*2.7)%256+256)%256, oy2=((elapsed*2.9)%256+256)%256;
-  svc.globalAlpha=.95;
-  for(let y=-256+oy1;y<sh0;y+=256)for(let x=-256+ox1;x<sw0;x+=256)svc.drawImage(tile,x,y);
-  svc.globalAlpha=.48;
-  for(let y=-256+oy2;y<sh0;y+=256)for(let x=-256+ox2;x<sw0;x+=256)svc.drawImage(tile,x,y);
-  svc.globalAlpha=1;
-  svc.globalCompositeOperation='destination-in';
-  svc.drawImage(shroud,0,0);
-  c.imageSmoothingEnabled=true;
-  c.drawImage(shroudVis,0,0,W,H);
+  ensureMistSprites();
+  const vw=Math.max(1,Math.ceil(sw)), vh=Math.max(1,Math.ceil(sh));
+  if(shroudScreen.width!==vw||shroudScreen.height!==vh){shroudScreen.width=vw;shroudScreen.height=vh;}
+  // 1) Вырезаем «окно» полного тумана войны в экранных координатах (без размытия 5×).
+  ssc.globalCompositeOperation='source-over';
+  ssc.clearRect(0,0,vw,vh);
+  ssc.imageSmoothingEnabled=true;
+  const sx=origin.x/5, sy=origin.y/5, swr=(end.x-origin.x)/5, shr=(end.y-origin.y)/5;
+  ssc.drawImage(shroud,sx,sy,swr,shr,0,0,vw,vh);
+  // 2) Заливаем ТОЛЬКО отверстие тумана бесконечным движущимся спрайтом полярных облаков в чётком разрешении 1:1.
+  const N=mistBase.width;
+  const ox1=((elapsed*22-origin.x*z*.82)%N+N)%N;
+  const oy1=((elapsed*7.5-origin.y*z*.82)%N+N)%N;
+  ssc.globalCompositeOperation='source-in';
+  for(let y=-N+oy1;y<vh;y+=N)for(let x=-N+ox1;x<vw;x+=N)ssc.drawImage(mistBase,x,y);
+  // 3) Второй слой светлых движущихся очертаний тумана с параллаксом и другим направлением ветра.
+  const ox2=((-elapsed*15-origin.x*z*1.04)%N+N)%N;
+  const oy2=((elapsed*12.5-origin.y*z*1.04)%N+N)%N;
+  ssc.globalCompositeOperation='source-atop';
+  for(let y=-N+oy2;y<vh;y+=N)for(let x=-N+ox2;x<vw;x+=N)ssc.drawImage(mistWisps,x,y);
+  ssc.globalCompositeOperation='source-over';
+  c.drawImage(shroudScreen,0,0,sw,sh);
+}
+function drawMiniShroud(x,y,w,h){
+  if(shroudMatch!==game)return;
+  ensureMistSprites();
+  const mw=Math.max(1,Math.round(w)), mh=Math.max(1,Math.round(h));
+  if(shroudMini.width!==mw||shroudMini.height!==mh){shroudMini.width=mw;shroudMini.height=mh;}
+  smc.globalCompositeOperation='source-over';
+  smc.clearRect(0,0,mw,mh);
+  smc.drawImage(shroud,0,0,mw,mh);
+  smc.globalCompositeOperation='source-in';
+  const sc2=.45, tileW=mistBase.width*sc2;
+  const ox=((elapsed*7)%tileW+tileW)%tileW, oy=((elapsed*2.5)%tileW+tileW)%tileW;
+  for(let yy=-tileW+oy;yy<mh;yy+=tileW)for(let xx=-tileW+ox;xx<mw;xx+=tileW){
+    smc.drawImage(mistBase,xx,yy,tileW,tileW);
+  }
+  smc.globalCompositeOperation='source-over';
+  c.drawImage(shroudMini,x,y,w,h);
 }
 function skillEffect(f,v,p){
   const {x,y,skill,sx,sy}=f,tone=skillColor[skill]||CYAN;
@@ -1139,7 +1193,7 @@ function paintWorld(){
   if(terrain){c.drawImage(terrain,0,0,W,H);animateTerrain(origin,end);}
   for(const o of ore)if(inView(o))drawOre(o);
   for(const b of game.s.bonuses)if(b.readyAt<=game.s.time&&inView(b))drawBonus(b);
-  if(!spectating())fogLayer();
+  if(!spectating()&&!playerNoFog())fogLayer();
   const bodies=game.all.filter(e=>inView(e)&&game.visible(e)).sort((a,b)=>(units[a.kind].air?1000:0)+a.y-(units[b.kind].air?1000:0)-b.y);
   for(const e of game.all)if(e.team===me&&(e.radar||e.senseUntil>game.s.time)){
     const r=game.detection(e);if(r)scanZone(e,r);
@@ -1291,8 +1345,8 @@ function paintWorld(){
     c.save();c.globalAlpha=.74;imageUnit(plan,pt,units[plan].building?0:(pt?4:7),x,y,1,pr);c.restore();
     brackets(x,y-10,r+4,r+4,col,10,2);
   }
-  if(!spectating())shroudLayer();
   c.restore();
+  if(!spectating()&&!playerNoFog())shroudLayer(origin,end);
   // Fine windblown snow scaled by graphics detail tier.
   const snowCount=shaders.level>=2?96:shaders.level===1?56:24;
   for(let i=1;i<=snowCount;i++){

@@ -700,6 +700,7 @@ function makeCreative(){
     instantProd:false,
     pauseAI:false,
     revealEnemyBase:false,
+    noFog:false,
     applyAll:false,
     placeRace:-1,
     placeTeam:0,
@@ -1019,7 +1020,7 @@ class Match {
   baseKnown(hq,t=me){
     if(!hq||hq.hp<=0)return false;
     if(this.allied(hq.team,t))return true;
-    if(this.isCreativeOwner(t)&&this.s.creative?.revealEnemyBase)return true;
+    if(this.isCreativeOwner(t)&&(this.s.creative?.revealEnemyBase||this.s.creative?.noFog))return true;
     if(this.visible(hq,t))return true;
     const list=this.s.foundBases?.[this.allyOf(t)];
     return Array.isArray(list)&&list.includes(hq.id);
@@ -1930,6 +1931,7 @@ class Match {
   }
   visible(e,t=me){
     if((e.team!==undefined&&this.allied(e.team,t))||this.s.players&&this.s.removed.includes(t))return true;
+    if(t===0&&this.isCreativeOwner(0)&&this.s.creative?.noFog)return true;
     const stealth=e.cloaked||e.buried;
     return this.all.some(b=>{
       if(!this.allied(b.team,t)||b.hp<=0)return false;

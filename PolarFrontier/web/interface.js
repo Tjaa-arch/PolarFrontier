@@ -1,14 +1,14 @@
 'use strict';
 let setup={};
 let hits=[],pressed='',plan='',mapBox, helpPage=0, helpBack='pause', repairPage=0, assaultPage=0, panelTx=null, quickSpec=null, lastSpecTap=null;
-const APP_VERSION='3.20';
+const APP_VERSION='3.21';
 const CHANGELOG=[
+  '• Живой полярный туман войны: чёткие плывущие облака в 1:1',
+  '• В творческом режиме можно полностью убрать туман для себя',
   '• Стилизованное главное меню при входе в игру с живым фоном',
   '• Устранён лаг и высокий пинг у клиентов по Wi-Fi и сети (16 Гц)',
-  '• Мгновенный SSE-поток на ПК, Low-Latency Wi-Fi Lock на Android',
   '• Боты не видят базы сквозь туман — ищут игроков и 2-е базы',
-  '• Стелющийся серый полный туман войны + хоткеи Ctrl+1..4 и Z..N',
-  '• Охрана позиции, возврат после боя, Друид умеет охранять'
+  '• Группы Ctrl+1..4, хоткеи Z..N, охрана позиции и Друид-охранник'
 ];
 const ACT_KEYS=['Z','X','C','V','B','N'];
 let bottomHotkeys=[];
@@ -466,8 +466,8 @@ function miniMap(){
   for(const s of game.s.strikes){
     oval(x+s.x*w/W,y+s.y*h/H,6+Math.sin(elapsed*9),6+Math.sin(elapsed*9),null,GOLD,2);
   }
-  if(!spectating()&&shroudMatch===game){
-    c.drawImage(shroudVis,x,y,w,h);
+  if(!spectating()&&!playerNoFog()&&shroudMatch===game){
+    drawMiniShroud(x,y,w,h);
     if(game.isCreativeOwner(me)&&game.s.creative?.revealEnemyBase){
       for(const b of game.buildings)if(!game.allied(b.team,me)&&b.kind==='hq'&&!b.build&&!b.illusion&&b.hp>0){
         const a=x+b.x*w/W,d=y+b.y*h/H;
@@ -1812,9 +1812,12 @@ function creativeMenu(){
       label(txt,tx+14,ty+19,15,WHITE,'left','Exo',255);
       label(id==='pauseAI'?(cr.pauseAI?'ПАУЗА':'ИГРАЕТ'):(on?'ВКЛ':'ВЫКЛ'),tx+330,ty+19,15,on?LIME:GOLD,'right','Russo',72);
     });
-    btn('ctog-revealBase',l+18,y+294,698,38,()=>{cr.revealEnemyBase=!cr.revealEnemyBase;lastView='';save();},cr.revealEnemyBase?CYAN:'',true);
-    label('Видеть базу врага на карте и мини-карте (как в старой версии)',l+32,y+313,15,WHITE,'left','Exo',560);
-    label(cr.revealEnemyBase?'ВКЛ':'ВЫКЛ',l+700,y+313,15,cr.revealEnemyBase?CYAN:GOLD,'right','Russo',72);
+    btn('ctog-revealBase',l+18,y+294,344,38,()=>{cr.revealEnemyBase=!cr.revealEnemyBase;lastView='';save();},cr.revealEnemyBase?CYAN:'',true);
+    label('Видеть базу врага',l+32,y+313,15,WHITE,'left','Exo',255);
+    label(cr.revealEnemyBase?'ВКЛ':'ВЫКЛ',l+348,y+313,15,cr.revealEnemyBase?CYAN:GOLD,'right','Russo',72);
+    btn('ctog-noFog',l+372,y+294,344,38,()=>{cr.noFog=!cr.noFog;lastView='';save();},cr.noFog?LIME:'',true);
+    label('Без тумана (для себя)',l+386,y+313,15,WHITE,'left','Exo',255);
+    label(cr.noFog?'ВКЛ':'ВЫКЛ',l+702,y+313,15,cr.noFog?LIME:GOLD,'right','Russo',72);
     const pTeam=cr.placeTeam||0;
     const pRace=validRace(cr.placeRace)?cr.placeRace:game.s.races[pTeam];
     label('МОМЕНТАЛЬНО ПОСТАВИТЬ:',l+20,y+357,15,GOLD,'left','Russo',225);
