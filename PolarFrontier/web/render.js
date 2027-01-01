@@ -237,7 +237,7 @@ function makeGoldTeamSprite(img0,img1){
 }
 async function loadArt(){
   terrainImage();
-  const assets=['ice0','ice1'];
+  const assets=['ice0','ice1','gas_icon'];
   for(const [race,{prefix}] of RACES.entries())for(const k of Object.keys(units)){
     if(race===0&&k==='escort')continue;
     for(let i=0;i<3;i++)assets.push(prefix+k+i);
