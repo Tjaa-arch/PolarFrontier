@@ -428,25 +428,29 @@ function fieldTap(p,isTouch=false){
     audio.play('heavy');clearMode();return;
   }
   if(mode==='place'){
+    const snapG=plan==='gas'?game.gasNodeAt(at,48):null;
+    const placePos=snapG?point(snapG.x,snapG.y):at;
     const before=game.buildings.length;
-    const failure=issue('build',[e],{kind:plan,p:at});
-    if(failure){warn(failure);cursor=at;return;}
+    const failure=issue('build',[e],{kind:plan,p:placePos});
+    if(failure){warn(failure);cursor=placePos;return;}
     const builtNow=game.buildings.length>before;
-    if(!builtNow&&plan==='hq'){
-      game.emit('waypoint',at,{},.8);
-      toast('Дрон идёт строить штаб',LIME);
+    if(!builtNow&&(plan==='hq'||plan==='gas')){
+      game.emit('waypoint',placePos,{},.8);
+      toast('Дрон идёт строить · '+game.name(plan,me,e.race),LIME);
       audio.play('move');
     }else{
-      toast(units[plan].name+' строится');
+      toast(game.name(plan,me,e.race)+' строится');
       audio.play('ready');
     }
     clearMode();return;
   }
   if(mode==='rally'){
-    const node=e.kind==='hq'&&dep?dep.i:undefined;
-    const reason=issue('rally',[e],{p:at,node});
+    const gasNode=b?.kind==='gas'&&Number.isInteger(b.gasNode)?b.gasNode:undefined;
+    const node=e.kind==='hq'?(gasNode!==undefined?gasNode:dep?dep.i:undefined):undefined;
+    const rPos=node!==undefined&&ore[node]?point(ore[node].x,ore[node].y):at;
+    const reason=issue('rally',[e],{p:rPos,node});
     if(reason){warn(reason);return;}
-    toast(node===undefined?'Точка сбора назначена':'Новые дроны начнут добычу · '+MINE_NAMES[dep.type]);
+    toast(node===undefined?'Точка сбора назначена':'Новые дроны начнут добычу · '+MINE_NAMES[ore[node].type]);
     clearMode();audio.play('move');return;
   }
   if(mode==='dismantle'){
@@ -485,6 +489,13 @@ function fieldTap(p,isTouch=false){
     return;
   }
   if(b&&b.team===me){
+    // Клик выбранным дроном по своей готовой газовой станции сразу отправляет его добывать газ.
+    if(e.kind==='drone'&&group.length===1&&!e.illusion&&b.kind==='gas'&&!b.build&&!b.illusion&&Number.isInteger(b.gasNode)){
+      const err=issue('mine',[e],{node:b.gasNode});
+      if(err)warn(err);
+      else{game.emit('waypoint',b,{},.7);audio.play('move');}
+      return;
+    }
     // Не перехватываем клик на автономных пчёл/перехватчиков (b.parent), когда игрок отдаёт приказ выбранному отряду.
     if(b.parent){
       if(!group.length||isBuilding(e)){select([game.get(b.parent)]);audio.play('ok');return;}
@@ -497,7 +508,10 @@ function fieldTap(p,isTouch=false){
   }
   lastTap=null;
   if(e.kind==='drone'&&group.length===1&&!e.illusion&&dep){
-    issue('mine',[e],{node:dep.i});game.emit('waypoint',dep,{},.7);audio.play('move');return;
+    const err=issue('mine',[e],{node:dep.i});
+    if(err)warn(err);
+    else{game.emit('waypoint',dep,{},.7);audio.play('move');}
+    return;
   }
   const hasArmed=group.some(u=>units[u.kind].damage&&!isBuilding(u));
   if(b&&!game.allied(b.team,me)&&hasArmed){send(group,'focus',b,b.id);return;}

@@ -13,6 +13,7 @@ const units={
   factory: {name:'Завод',       hp:920, r:38,vision:202, building:true, cost:[180,20], time:12},
   tower:   {name:'Турель',      hp:480, r:21,vision:205, building:true, cost:[110,15], time:8, damage:17, reload:.64, range:143},
   relay:   {name:'Реактор',     hp:390, r:23,vision:165, building:true, cost:[90,0], time:8, cap:8},
+  gas:     {name:'Газовая станция', hp:550, r:32,vision:175, building:true, cost:[75,0], time:10},
   lab:     {name:'Лаборатория', hp:520, r:30,vision:190, building:true, cost:[160,50], time:18},
   nova:    {name:'Нова',        hp:1050,r:36,vision:180, building:true, cost:[650,160],time:55},
   spy:     {name:'Шпион',       hp:85,  r:10,vision:265, speed:73, cost:[105,35],time:9,supply:1,damage:11,reload:.82,range:83},
@@ -25,15 +26,15 @@ const units={
   escort:  {name:'Перехватчик', hp:54, r:7,vision:120,speed:123,cost:[35,10],time:3,supply:0,damage:9,reload:.72,range:88,air:true}
 };
 const RACES=[
-  {name:'Союз',prefix:'',color:'#6cc6ff',ability:'Ремонт у штаба',detail:['Дроны строят, чинят','и переделывают (4 с).','«Титан» и Робозилла','улучшаются в Лаборатории.'],shields:{tank:64,wing:38,cruiser:310,healer:56},names:{healer:'Робозилла',lab:'Лаборатория'}},
-  {name:'Люмены',prefix:'l_',color:'#7bffeb',ability:'Импульс реактора',detail:['Щиты, телепорт зданий,','гипноз и сифон материи.','Умения открываются','в Святилище Люменов.'],shields:{tank:90,wing:58,scout:20,spy:30,drone:22,healer:45,cruiser:260,escort:12},names:{cruiser:'Авианосец',scout:'Луч',tank:'Призма',wing:'Нимб',lab:'Святилище'}},
-  {name:'Хитары',prefix:'c_',color:'#c5fa69',ability:'Живой панцирь',detail:['Дроны врастают в здания.','Грабёж зданий и заражение','открываются в здании','«Эволютариум».'],shields:{},names:{cruiser:'Матка',healer:'Донор',escort:'Пчела',scout:'Ловчий',tank:'Бастион',wing:'Шершень',lab:'Эволютариум'}}
+  {name:'Союз',prefix:'',color:'#6cc6ff',ability:'Ремонт у штаба',detail:['Дроны строят, чинят','и переделывают (4 с).','«Титан» и Робозилла','улучшаются в Лаборатории.'],shields:{tank:64,wing:38,cruiser:310,healer:56},names:{healer:'Робозилла',lab:'Лаборатория',gas:'Газовая станция'}},
+  {name:'Люмены',prefix:'l_',color:'#7bffeb',ability:'Импульс реактора',detail:['Щиты, телепорт зданий,','гипноз и сифон материи.','Умения открываются','в Святилище Люменов.'],shields:{tank:90,wing:58,scout:20,spy:30,drone:22,healer:45,cruiser:260,escort:12},names:{cruiser:'Авианосец',scout:'Луч',tank:'Призма',wing:'Нимб',lab:'Святилище',gas:'Ассимилятор'}},
+  {name:'Хитары',prefix:'c_',color:'#c5fa69',ability:'Живой панцирь',detail:['Дроны врастают в здания.','Грабёж зданий и заражение','открываются в здании','«Эволютариум».'],shields:{},names:{cruiser:'Матка',healer:'Донор',escort:'Пчела',scout:'Ловчий',tank:'Бастион',wing:'Шершень',lab:'Эволютариум',gas:'Экстрактор'}}
 ];
 const NOVA_DELAY=3, NOVA_RELOAD=60, NOVA_RADIUS=130, NOVA_DAMAGE=900, NOVA_BLAST=320, NOVA_COST=[150,50], PULSE_RADIUS=210, FIELD_RADIUS=142;
 const RADAR_RADIUS=300, RADAR_DRAIN=5, CANNON_RANGE=240, CANNON_DELAY=3, CANNON_DAMAGE=600;
 const CONVERT_TIME=4, DISMANTLE_TIME=15, DISMANTLE_TICK=.5, DISMANTLE_RANGE=95, DISMANTLE_DMG=24;
 const DEFAULT_ORE=[4000,2000], DEFAULT_START=[380,95], CAPTURE_KINDS=['drone','scout','tank'];
-const THREAT={cruiser:100,tank:72,healer:62,wing:56,tower:52,nova:45,spy:36,scout:20,escort:14,drone:10,factory:8,hq:6,lab:5,relay:4};
+const THREAT={cruiser:100,tank:72,healer:62,wing:56,tower:52,nova:45,spy:36,scout:20,escort:14,drone:10,factory:8,hq:6,lab:5,gas:5,relay:4};
 const makeTactics=()=>({fire:'auto',prio:'strong',skipSpies:true,autoMine:false,mineC:3,mineA:1});
 const LAB_TECHS=[
   [
@@ -95,7 +96,7 @@ function makeBonuses(){
   return extraBonuses.map(b=>({...b,readyAt:0}));
 }
 const validRace=n=>Number.isInteger(n)&&n>=0&&n<RACES.length;
-const MINE_NAMES=['Кристаллы','Янтарь'];
+const MINE_NAMES=['Кристаллы','Газ'];
 const originalRocks=[[223,440,164,58],[550,800,110,65],[610,420,68,82],[794,90,135,92]];
 originalRocks.push(...originalRocks.map(([x,y,w,h])=>[W-x,H-y,w,h]),[800,480,68,47]);
 const fields=[
@@ -820,7 +821,9 @@ class Match {
         make('tank',411,735); make('wing',487,630);
         [[202,647],[210,617],[192,690],[224,736]].forEach(([x,y],i)=>{
           const d=make('drone',x,y,i===3?3:4);
-          this.gather(d,i+sp*(oreSeedVal>0||seedVal>0||mapSize>=3?4:fields.length));
+          const baseIdx=sp*(oreSeedVal>0||seedVal>0||mapSize>=3?4:fields.length);
+          // 4-я жила — газовый гейзер (требует газовую станцию), поэтому все стартовые дроны добывают кристаллы.
+          this.gather(d,(i%3)+baseIdx);
         });
       }
     }
@@ -886,6 +889,7 @@ class Match {
   }
   creativePreview(kind,team,p){
     if(!p||!Object.prototype.hasOwnProperty.call(units,kind))return 'Неизвестный объект';
+    if(kind==='gas')return this.siteError(team,'gas',p);
     const r=units[kind].r;
     if(p.x<36||p.x>W-36||p.y<36||p.y>H-36)return 'За пределами карты';
     if(units[kind].building){
@@ -899,12 +903,34 @@ class Match {
   creativeSpawn(kind,team,p,race=this.s.races[team]){
     const err=this.creativePreview(kind,team,p);
     if(err)return err;
-    const b=this.spawn(kind,team,p,team?4:7,validRace(race)?race:this.s.races[team]);
+    let pos=p, geyser=null;
+    if(kind==='gas'){geyser=this.gasNodeAt(p,48);if(geyser)pos=point(geyser.x,geyser.y);}
+    const b=this.spawn(kind,team,pos,team?4:7,validRace(race)?race:this.s.races[team]);
+    if(geyser)b.gasNode=geyser.i;
     b.build=0;b.hp=this.maxHP(b);
     if(this.armor(b))b.shield=this.armor(b);
     if(units[kind].building)this.refresh();
     this.emit('pulse',b,{team},.45);
     return '';
+  }
+  gasNodeAt(p,maxDist=48){
+    if(!p)return null;
+    let best=null,bestD=maxDist;
+    for(const o of ore){
+      if(o.type!==1)continue;
+      const d=dist(o,p);
+      if(d<=bestD){bestD=d;best=o;}
+    }
+    return best;
+  }
+  gasStationOn(nodeIdx){
+    const o=ore[nodeIdx];
+    if(!o||o.type!==1)return null;
+    return this.buildings.find(b=>b.kind==='gas'&&b.hp>0&&!b.illusion&&(b.gasNode===nodeIdx||dist(b,o)<22))||null;
+  }
+  canHarvestGas(team,nodeIdx){
+    const st=this.gasStationOn(nodeIdx);
+    return Boolean(st&&st.team===team&&!st.build&&!st.illusion&&this.oreRemaining(nodeIdx)>0);
   }
   oreRemaining(i){
     if(!Number.isInteger(i)||i<0||!this.s.oreLeft||i>=this.s.oreLeft.length)return 0;
@@ -933,6 +959,7 @@ class Match {
     let best=null,bestScore=Infinity;
     for(const o of ore){
       if(o.type!==res||this.oreRemaining(o.i)<=0)continue;
+      if(res===1&&!this.canHarvestGas(team,o.i))continue;
       if(lakeAt(o.x,o.y,26,'lava'))continue;
       let dHQ=Infinity;
       for(const b of bases){const db=dist(o,b);if(db<dHQ)dHQ=db;}
@@ -1188,7 +1215,7 @@ class Match {
     if(dist(e,q)>s.range+units[q.kind].r)return 'Слишком далеко. Подведите ближе';
     const nextCD=this.abilityCD(e,s.cd);
     const freeCast=this.isCreativeOwner(e.team)&&(this.s.creative.freeBuild||nextCD<=.05);
-    if(s.cost&&!freeCast&&!this.spend(e.team,s.cost))return 'Нужно 75 кристаллов и 20 янтаря';
+    if(s.cost&&!freeCast&&!this.spend(e.team,s.cost))return 'Нужно 75 кристаллов и 20 газа';
     switch(key){
       case 'illusion':
         if(!this.makeCopy(e,q))return 'Нет места для иллюзии';
@@ -1503,7 +1530,7 @@ class Match {
     if(this.isCreativeOwner(t)&&this.s.creative.freeBuild)return '';
     const a=stats(kind,race), res=this.s.stock[t];
     if(res[0]<a.cost[0])return 'Не хватает кристаллов';
-    if(res[1]<a.cost[1])return 'Не хватает янтаря';
+    if(res[1]<a.cost[1])return 'Не хватает газа';
     if(a.supply){
       const {used,cap}=this.supply(t);
       if(used+a.supply>cap)return cap>=64?'Достигнут лимит армии':'Постройте реактор для увеличения лимита';
@@ -1530,6 +1557,13 @@ class Match {
     if(!e.queue.length)e.prod=0;
   }
   siteError(t,k,p,ignoreId=0){
+    if(k==='gas'){
+      const g=this.gasNodeAt(p,48);
+      if(!g)return 'Строится только на газовом гейзере';
+      if(this.oreRemaining(g.i)<=0)return 'Газ в гейзере исчерпан';
+      if(this.gasStationOn(g.i))return 'На этом гейзере уже есть станция';
+      return '';
+    }
     const r=units[k].r;
     if(blocked(p.x,p.y,r+8)||ore.some(m=>dist(m,p)<r+26))return 'Место занято';
     for(const b of this.buildings){
@@ -1543,6 +1577,7 @@ class Match {
     return '';
   }
   location(t,k,p){
+    if(k==='gas')return this.siteError(t,'gas',p);
     if(this.isCreativeOwner(t)&&this.s.creative.freeBuild){
       const r=units[k].r;
       if(blocked(p.x,p.y,r+8)||ore.some(m=>dist(m,p)<r+26))return 'Место занято';
@@ -1560,6 +1595,7 @@ class Match {
     return err;
   }
   previewPlace(t,k,p){
+    if(k==='gas')return this.siteError(t,'gas',p);
     if(this.isCreativeOwner(t)&&this.s.creative.freeBuild)return this.location(t,k,p);
     if(k!=='hq')return this.location(t,k,p);
     const drone=this.all.find(b=>b.team===t&&!b.illusion&&b.hp>0&&b.kind==='drone');
@@ -1572,9 +1608,12 @@ class Match {
   build(t,k,p,race=this.s.races[t]){
     const err=this.check(t,k,race)||this.location(t,k,p);
     if(err)return err;
+    let pos=p, geyser=null;
+    if(k==='gas'){geyser=this.gasNodeAt(p,48);if(geyser)pos=point(geyser.x,geyser.y);}
     const instant=this.isCreativeOwner(t)&&this.s.creative.instantBuild;
     const free=this.isCreativeOwner(t)&&this.s.creative.freeBuild;
-    const b=this.spawn(k,t,p,0,race);
+    const b=this.spawn(k,t,pos,0,race);
+    if(geyser)b.gasNode=geyser.i;
     if(instant){
       b.build=0;b.hp=this.maxHP(b);
     }else{
@@ -1588,13 +1627,16 @@ class Match {
     const t=drone.team;
     const err=this.check(t,k,race)||this.siteError(t,k,p,drone.id);
     if(err)return err;
-    if(k!=='hq'&&!(this.isCreativeOwner(t)&&this.s.creative.freeBuild)){
-      const nearBase=this.buildings.some(b=>b.team===t&&!b.build&&!b.illusion&&dist(b,p)<232);
+    let pos=p, geyser=null;
+    if(k==='gas'){geyser=this.gasNodeAt(p,48);if(geyser)pos=point(geyser.x,geyser.y);}
+    if(k!=='hq'&&k!=='gas'&&!(this.isCreativeOwner(t)&&this.s.creative.freeBuild)){
+      const nearBase=this.buildings.some(b=>b.team===t&&!b.build&&!b.illusion&&dist(b,pos)<232);
       if(!nearBase)return 'Выберите место ближе к своей базе';
     }
     const instant=this.isCreativeOwner(t)&&this.s.creative.instantBuild;
     const free=this.isCreativeOwner(t)&&this.s.creative.freeBuild;
-    const b=this.spawn(k,t,p,0,race);
+    const b=this.spawn(k,t,pos,0,race);
+    if(geyser)b.gasNode=geyser.i;
     if(instant){
       b.build=0;b.hp=this.maxHP(b);
     }else{
@@ -1628,12 +1670,16 @@ class Match {
     if(resErr)return resErr;
     const sErr=this.siteError(t,k,p,actor.id);
     if(sErr&&sErr!=='Место занято техникой')return sErr;
-    if(k!=='hq'&&!(this.isCreativeOwner(t)&&this.s.creative.freeBuild)){
+    let pos=p;
+    if(k==='gas'){
+      const g=this.gasNodeAt(p,48);
+      if(g)pos=point(g.x,g.y);
+    }else if(k!=='hq'&&!(this.isCreativeOwner(t)&&this.s.creative.freeBuild)){
       const nearBase=this.buildings.some(b=>b.team===t&&!b.build&&!b.illusion&&dist(b,p)<232);
       if(!nearBase)return 'Выберите место ближе к своей базе';
     }
     this.set(actor,'idle');
-    actor.cast={type:'buildSite',kind:k,x:p.x,y:p.y,race};
+    actor.cast={type:'buildSite',kind:k,x:pos.x,y:pos.y,race};
     return '';
   }
   orderDismantle(e,q,p){
@@ -1671,7 +1717,7 @@ class Match {
     if(e.buried)this.surface(e);
     if(e.skillCD>0)return 'Перезарядка · '+Math.ceil(e.skillCD)+' с';
     if(s.energy&&e.energy<s.energy)return 'Нужно энергии · '+s.energy;
-    if(s.cost&&!(this.isCreativeOwner(e.team)&&this.s.creative.freeBuild)&&s.cost.some((v,i)=>this.s.stock[e.team][i]<v))return 'Нужно 75 кристаллов и 20 янтаря';
+    if(s.cost&&!(this.isCreativeOwner(e.team)&&this.s.creative.freeBuild)&&s.cost.some((v,i)=>this.s.stock[e.team][i]<v))return 'Нужно 75 кристаллов и 20 газа';
     if(key==='blood'&&e.hp<=1)return 'Недостаточно здоровья у донора';
     if(q){
       if(!this.canAim(e,q,key))return s.desc;
@@ -2084,7 +2130,16 @@ class Match {
     }
   }
   gather(e,index){
+    const o=ore[index];
+    if(!o)return 'Месторождение не найдено';
+    if(o.type===1&&!this.canHarvestGas(e.team,index)){
+      const st=this.gasStationOn(index);
+      if(st&&st.team===e.team&&st.build)return 'Дождитесь завершения постройки газовой станции';
+      if(st&&st.team!==e.team)return 'Этот гейзер занят чужой станцией';
+      return 'Для добычи газа постройте газовую станцию на гейзере';
+    }
     this.set(e,'gather'); e.mine=index;
+    return '';
   }
   command(group,order,dest,target){
     group=group.filter(e=>!e.buried&&(!e.charge||order==='move'||order==='hold'));
@@ -2248,17 +2303,23 @@ class Match {
         e.cargo=0;e.repath=0;
       }
     }else{
+      if(m.type===1&&!this.canHarvestGas(e.team,e.mine)){
+        this.set(e,'idle');
+        return;
+      }
       if(this.oreRemaining(e.mine)<=0){
-        const alt=ore.filter(o=>o.type===m.type&&this.oreRemaining(o.i)>0&&dist(o,e)<420)
+        const alt=ore.filter(o=>o.type===m.type&&this.oreRemaining(o.i)>0&&(o.type===0||this.canHarvestGas(e.team,o.i))&&dist(o,e)<420)
           .sort((a,b)=>dist(a,e)-dist(b,e))[0];
         if(alt)this.gather(e,alt.i);
         else{this.set(e,'idle');this.notify(MINE_NAMES[m.type]+' в залежи исчерпаны','alarm',e.team);}
         return;
       }
-      // Распределяем дронов по небольшой дуге вокруг жилы, чтобы 3-4 дрона добывали одновременно без толкотни.
+      // Распределяем дронов по дуге вокруг жилы или газовой станции, чтобы 3-4 дрона добывали одновременно без толкотни.
       const ang=(e.id*2.39996)%TAU;
-      const spot=point(clamp(m.x+Math.cos(ang)*14,24,W-24),clamp(m.y+Math.sin(ang)*14*YS,24,H-24));
-      if(dist(e,m)<=30||this.walk(e,spot,dt,18)){
+      const rad=m.type===1?(units.gas.r+16):14;
+      const reach=m.type===1?(units.gas.r+26):30;
+      const spot=point(clamp(m.x+Math.cos(ang)*rad,24,W-24),clamp(m.y+Math.sin(ang)*rad*YS,24,H-24));
+      if(dist(e,m)<=reach||this.walk(e,spot,dt,m.type===1?22:18)){
         e.dir=heading(e,m); e.mining+=dt;
         if(e.mining>=2.2){
           e.mining=0;
@@ -2327,16 +2388,21 @@ class Match {
             const pool=ore.filter(o=>o.type===0&&this.oreRemaining(o.i)>0&&(dist(o,rNode)<=235||dist(o,b)<=265));
             const chosen=(pool.length?pool:[rNode]).sort((a,c)=>minersOn(a.i)-minersOn(c.i)||dist(a,rNode)-dist(c,rNode))[0];
             this.gather(e,chosen.i);
-          }else{
+          }else if(this.canHarvestGas(e.team,rNode.i)){
             this.gather(e,rNode.i);
+          }else{
+            const nearC=ore.filter(o=>o.type===0&&this.oreRemaining(o.i)>0&&dist(o,b)<=285)
+              .sort((a,c)=>minersOn(a.i)-minersOn(c.i)||dist(b,a)-dist(b,c))[0];
+            if(nearC)this.gather(e,nearC.i);
+            else this.set(e,'move',b.rally);
           }
         }else this.set(e,'move',b.rally);
         return;
       }
-      const hasAmber=this.side(e.team).filter(d=>d.kind==='drone'&&ore[d.mine]?.type===1).length;
-      const near=ore.filter(o=>this.oreRemaining(o.i)>0&&dist(b,o)<=255);
-      const items=near.filter(o=>o.type===(hasAmber?0:1));
-      const pool=items.length?items:near.length?near:ore.filter(o=>this.oreRemaining(o.i)>0);
+      const hasGas=this.side(e.team).filter(d=>d.kind==='drone'&&ore[d.mine]?.type===1).length;
+      const near=ore.filter(o=>this.oreRemaining(o.i)>0&&(o.type===0||this.canHarvestGas(e.team,o.i))&&dist(b,o)<=255);
+      const items=near.filter(o=>o.type===(hasGas?0:1));
+      const pool=items.length?items:near.length?near:ore.filter(o=>this.oreRemaining(o.i)>0&&(o.type===0||this.canHarvestGas(e.team,o.i)));
       if(pool.length){
         const chosen=pool.sort((a,c)=>minersOn(a.i)-minersOn(c.i)||dist(b,a)-dist(b,c))[0];
         this.gather(e,chosen.i);
@@ -2467,7 +2533,7 @@ class Match {
     if(this.s.strikes.some(s=>s.id===target.id))return 'Цель уже под ударом';
     if(!counter){
       const free=this.isCreativeOwner(b.team)&&this.s.creative.freeBuild;
-      if(!free&&!this.spend(b.team,NOVA_COST))return 'Для удара «Новы» нужно 150 кристаллов и 50 янтаря';
+      if(!free&&!this.spend(b.team,NOVA_COST))return 'Для удара «Новы» нужно 150 кристаллов и 50 газа';
     }
     if(counter)b.capturedNova=false;
     else b.cooldown=this.abilityCD(b,NOVA_RELOAD,NOVA_RELOAD);
@@ -3071,13 +3137,14 @@ class Match {
     const {used,cap}=this.supply(bt);
     // 1) Обслуживание/ремонт зданий Союза дронами бота.
     this.botUnionMaintenance(bt,own,workers,money,danger);
-    // 2) Распределение свободных дронов: поддерживаем и добычу кристаллов, и добычу янтаря.
+    // 2) Распределение свободных дронов: поддерживаем добычу кристаллов и газа (только при наличии готовой газовой станции).
+    const readyGas=own.filter(b=>b.kind==='gas'&&!b.build&&!b.illusion&&Number.isInteger(b.gasNode)&&this.oreRemaining(b.gasNode)>0);
     for(const d of workers){
       if(d.repair||d.goal||d.order==='gather'||d.cast||d.constructing||d.converting)continue;
-      const amberMiners=workers.filter(u=>u!==d&&ore[u.mine]?.type===1).length;
-      const wantAmber=workers.length>=3&&amberMiners<Math.min(2,Math.floor((workers.length+1)/4));
-      const pool=ore.filter(o=>o.type===Number(wantAmber)&&this.oreRemaining(o.i)>0);
-      const fallback=pool.length?pool:ore.filter(o=>this.oreRemaining(o.i)>0);
+      const gasMiners=workers.filter(u=>u!==d&&ore[u.mine]?.type===1).length;
+      const wantGas=readyGas.length>0&&workers.length>=3&&gasMiners<Math.min(readyGas.length*2,Math.max(1,Math.floor((workers.length+1)/3)));
+      const pool=ore.filter(o=>o.type===Number(wantGas)&&this.oreRemaining(o.i)>0&&(o.type===0||this.canHarvestGas(bt,o.i)));
+      const fallback=pool.length?pool:ore.filter(o=>this.oreRemaining(o.i)>0&&(o.type===0||this.canHarvestGas(bt,o.i)));
       const nearest=fallback.sort((a,b)=>dist(a,d)+workers.filter(w=>w.mine===a.i).length*42-(dist(b,d)+workers.filter(w=>w.mine===b.i).length*42))[0];
       if(nearest)this.gather(d,nearest.i);
     }
@@ -3085,11 +3152,11 @@ class Match {
     const desiredDrones=[4,8,11,12][l]+2*(bases.length-1);
     for(const b of bases){
       if(b.queue.length||workers.length+bases.filter(u=>u.queue.length).length>=desiredDrones)continue;
-      const amber=workers.filter(u=>ore[u.mine]?.type===1).length;
-      const needAmber=workers.length>=2&&amber<Math.min(2,Math.floor((workers.length+1)/4));
+      const gasCnt=workers.filter(u=>ore[u.mine]?.type===1).length;
+      const needGas=readyGas.length>0&&workers.length>=2&&gasCnt<Math.min(readyGas.length*2,Math.max(1,Math.floor((workers.length+1)/3)));
       const cost=o=>dist(b,o)+workers.filter(d=>d.mine===o.i).length*48;
-      let node=ore.filter(o=>o.type===Number(needAmber)&&this.oreRemaining(o.i)>0&&dist(b,o)<260).sort((a,b2)=>cost(a)-cost(b2))[0];
-      if(!node)node=ore.filter(o=>this.oreRemaining(o.i)>0&&dist(b,o)<320).sort((a,b2)=>cost(a)-cost(b2))[0];
+      let node=ore.filter(o=>o.type===Number(needGas)&&this.oreRemaining(o.i)>0&&(o.type===0||this.canHarvestGas(bt,o.i))&&dist(b,o)<260).sort((a,b2)=>cost(a)-cost(b2))[0];
+      if(!node)node=ore.filter(o=>this.oreRemaining(o.i)>0&&(o.type===0||this.canHarvestGas(bt,o.i))&&dist(b,o)<320).sort((a,b2)=>cost(a)-cost(b2))[0];
       b.rally=node?{x:node.x,y:node.y,node:node.i}:null;
       this.produce(b,'drone');
     }
@@ -3098,6 +3165,17 @@ class Match {
     const totalWorkers=workers.length+queuedDrones;
     const droneReserve=totalWorkers<2?100:totalWorkers<4?50:0;
     const spendable=()=>money[0]>=(danger?240:130)+droneReserve;
+    // Постройка газовой станции на ближайшем свободном гейзере у своих баз (как в StarCraft).
+    const gasInFlight=workers.some(d=>d.cast?.type==='buildSite'&&d.cast.kind==='gas');
+    const gasStations=own.filter(b=>b.kind==='gas'&&!b.illusion);
+    if(!gasInFlight&&workers.length>=3&&gasStations.length<bases.length&&money[0]>=stats('gas',s.races[bt]).cost[0]+droneReserve){
+      const freeGeyser=ore.filter(o=>o.type===1&&this.oreRemaining(o.i)>0&&!this.gasStationOn(o.i)&&bases.some(b=>dist(o,b)<340))
+        .sort((a,b2)=>Math.min(...bases.map(b=>dist(a,b)))-Math.min(...bases.map(b=>dist(b2,b))))[0];
+      if(freeGeyser){
+        const builder=workers.find(d=>!d.repair&&!d.cast&&!d.constructing&&!d.converting&&!(d.fearUntil>t));
+        if(builder)this.orderBuild(bt,builder,'gas',point(freeGeyser.x,freeGeyser.y));
+      }
+    }
     const placing=(k,spots)=>this.botBuild(bt,k,spots,home);
     if(!factories.length&&money[0]>=stats('factory',s.races[bt]).cost[0]+(totalWorkers===0?50:0)){
       placing('factory',[[393,643],[375,820],[220,550],[456,520],[520,644]]);
@@ -3506,7 +3584,11 @@ class Match {
         if(!e.build){
           if(e.unionBuild){
             const builder=this.get(e.builder);
-            if(builder&&builder.constructing===e.id){delete builder.constructing;this.set(builder,'idle');}
+            if(builder&&builder.constructing===e.id){
+              delete builder.constructing;
+              if(e.kind==='gas'&&Number.isInteger(e.gasNode)&&this.oreRemaining(e.gasNode)>0)this.gather(builder,e.gasNode);
+              else this.set(builder,'idle');
+            }
             delete e.unionBuild;delete e.builder;
           }
           if(!e.team||this.s.players)this.notify(this.name(e.kind,e.team,e.race)+' готов','ready',e.team);

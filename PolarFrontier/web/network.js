@@ -62,11 +62,11 @@ function applyOrder(t,o){
   if(o.cmd==='cloak'&&typeof o.on==='boolean')return game.cloak(group,o.on);
   if(o.cmd==='pulse')return game.pulse(e);
   if(o.cmd==='launch')return game.launch(e,game.get(o.enemy));
-  if(o.cmd==='build'&&placed&&(isBuilding(e)||e.kind==='drone')&&['tower','factory','relay','hq','lab','nova'].includes(o.kind)){
+  if(o.cmd==='build'&&placed&&(isBuilding(e)||e.kind==='drone')&&['tower','factory','relay','hq','lab','nova','gas'].includes(o.kind)){
     return game.orderBuild(t,e,o.kind,point(p.x,p.y));
   }
   if(o.cmd==='mine'&&e.kind==='drone'&&Number.isInteger(o.node)&&ore[o.node]){
-    game.gather(e,o.node);return '';
+    return game.gather(e,o.node)||'';
   }
   if(o.cmd==='idle'&&e.kind==='drone'){game.set(e,'idle');return '';}
   if(o.cmd==='clearGuard'){return game.clearGuard(group);}
@@ -772,12 +772,12 @@ function networkMenu(cxOffset=0){
       gem(0,l+216,t+432,.76);label(String(lan.startRes[0]),l+230,t+432,15.5,CYAN,'left','Russo',66);
       btn('lanStC+',l+302,t+414,34,36,()=>stepStart(0,100),'',true);label('+',l+319,t+432,19,CYAN,'center','Russo');
 
-      btn('lanStA-',l+414,t+414,34,36,()=>stepStart(1,-50),'',true);label('−',l+431,t+432,19,GOLD,'center','Russo');
-      gem(1,l+462,t+432,.76);label(String(lan.startRes[1]),l+476,t+432,15.5,GOLD,'left','Russo',66);
-      btn('lanStA+',l+548,t+414,34,36,()=>stepStart(1,50),'',true);label('+',l+565,t+432,19,GOLD,'center','Russo');
+      btn('lanStA-',l+414,t+414,34,36,()=>stepStart(1,-50),'',true);label('−',l+431,t+432,19,'#55fb8b','center','Russo');
+      gem(1,l+462,t+432,.76);label(String(lan.startRes[1]),l+476,t+432,15.5,'#55fb8b','left','Russo',66);
+      btn('lanStA+',l+548,t+414,34,36,()=>stepStart(1,50),'',true);label('+',l+565,t+432,19,'#55fb8b','center','Russo');
     }else{
       text('Карта: '+mapTitle(lan.area)+(lan.randomBases?'  •  Базы: Случ.':'')+'  •  Залежи: '+lan.ore[0]+' / '+lan.ore[1],386,15,DIM);
-      text('Старт. ресурсы: '+lan.startRes[0]+' крист. / '+lan.startRes[1]+' янтаря  •  Ждём старта',426,15,CYAN);
+      text('Старт. ресурсы: '+lan.startRes[0]+' крист. / '+lan.startRes[1]+' газа  •  Ждём старта',426,15,CYAN);
     }
     if(lan.ready()){
       const word=count===1?'участник':count<5?'участника':'участников';

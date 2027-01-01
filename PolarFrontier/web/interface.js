@@ -1,8 +1,14 @@
 'use strict';
 let setup={};
 let hits=[],pressed='',plan='',mapBox, helpPage=0, helpBack='pause', repairPage=0, assaultPage=0, panelTx=null, quickSpec=null, lastSpecTap=null;
-const APP_VERSION='3.25';
+const APP_VERSION='3.26';
 const VERSION_LOG=[
+  {v:'3.26',d:'01.01.2027',items:[
+    'Янтарь полностью заменён на Газ (механика как в StarCraft)',
+    'Новые газовые гейзеры на карте и газовая станция для всех 3 рас',
+    'Добыча газа дронами возможна только после постройки станции на гейзере',
+    'Новая иконка газа, подсветка гейзеров при стройке и логика ботов'
+  ]},
   {v:'3.25',d:'01.01.2027',items:[
     'В истории обновлений добавлена дата выпуска каждой версии'
   ]},
@@ -214,7 +220,7 @@ function sendMapPing(p){
     }
   }
 }
-const CREATIVE_UNITS=['all','scout','tank','wing','spy','healer','cruiser','escort','drone','tower','nova','hq'];
+const CREATIVE_UNITS=['all','scout','tank','wing','spy','healer','cruiser','escort','drone','tower','gas','nova','hq'];
 const safeW=()=>sw-safe.l-safe.r;
 const safeH=()=>sh-safe.t-safe.b;
 const safeCX=()=>safe.l+safeW()/2;
@@ -295,12 +301,20 @@ function gem(t,x,y,s=1){
     poly([-6,-6,0,-7,-4,-1],WHITE);
     poly([6,-12,11,-4,4,-3],'#72ffff');
   }else if(t===1){
-    poly([-10,-5,-1,-11,9,-7,11,4,2,11,-9,6],'#ed680a','#ffdf68',1);
-    poly([-10,-5,-1,-11,9,-7,3,-2,-4,-1],'#ffe877');
-    poly([-10,-5,-4,-1,-2,5,-9,6],'#ffb324');
-    poly([-2,5,3,-2,9,-7,11,4,2,11],'#ff8e00');
-    poly([-4,-1,3,-2,6,4,-2,5],'#ffca29');
-    line(-9,-5,-1,-10,WHITE,1.4);
+    // Газовый баллон с изумрудным газом (как в StarCraft)
+    poly([-6,-11,6,-11,9,-7,9,7,6,11,-6,11,-9,7,-9,-7],'#04301f','#020912',1.8);
+    // Стеклянная колба с изумрудным газом
+    poly([-7,-5,7,-5,7,5,-7,5],'#0f9a4c','#1cd564',.9);
+    poly([-6,-4,3,-4,2,4,-6,4],'#1cd564');
+    poly([-5,-3,0,-3,-1,2,-5,2],'#55fb8b');
+    line(-4,-3,-4,2,'#edfff0',1.5);
+    // Верхняя и нижняя стальные крышки
+    poly([-8,-6,-5,-10,5,-10,8,-6,7,-4,-7,-4],'#546b82','#9db6ce',1);
+    poly([-3,-10,-2,-13,2,-13,3,-10],'#7d96ae','#cfe3f5',.8);
+    poly([-8,6,-7,4,7,4,8,6,5,10,-5,10],'#394b5e','#7690a8',1);
+    // Небольшой клуб зелёного газа справа-сверху
+    oval(10.5,-8.5,2.6,2.2,'#55fb8b','#04301f',.9);
+    oval(10,-9,1.1,.9,'#edfff0');
   }else{
     poly([-12,0,0,-8,12,0,12,5,0,-3,-12,5],WHITE);
     poly([-12,7,0,-1,12,7,12,12,0,4,-12,12],'#9cafff');
@@ -530,7 +544,7 @@ function topBar(){
     gem(0,mineX+14,dy+14.5,.66);
     label(tacM.autoMine?(curC+'/'+(tacM.mineC??3)):String(curC),mineX+24,dy+15,12,CYAN,'left','Russo',32);
     gem(1,mineX+66,dy+14.5,.66);
-    label(tacM.autoMine?(curA+'/'+(tacM.mineA??1)):String(curA),mineX+76,dy+15,12,GOLD,'left','Russo',32);
+    label(tacM.autoMine?(curA+'/'+(tacM.mineA??1)):String(curA),mineX+76,dy+15,12,'#55fb8b','left','Russo',32);
     tacX=mineX+mw+4;
   }
   if(!spectating()&&!modal){
@@ -552,7 +566,7 @@ function topBar(){
     gem(i,mid-(i===2?(compact?27:31):(compact?22:25)),25,compact?.96:1.1);
     const value=i===2?supply.used+'/'+supply.cap:stock[i];
     label(String(value),mid+(i===2?(compact?-11:-12):(compact?-5:-5)),26,compact?18:20,i===2&&supply.used>=supply.cap?GOLD:WHITE,'left','Russo',step-(compact?36:43));
-    zone('res'+i,mid-step*.5,0,step,50,()=>isCr&&i<2?openCreative(0):toast(['Кристаллы нужны для постройки зданий и техники','Янтарь нужен для тяжёлой техники и зданий','Реактор добавляет 8 мест для техники'][i]));
+    zone('res'+i,mid-step*.5,0,step,50,()=>isCr&&i<2?openCreative(0):toast(['Кристаллы нужны для постройки зданий и техники','Газ нужен для тяжёлой техники и технологий. Постройте станцию на гейзере','Реактор добавляет 8 мест для техники'][i]));
   }
   glyph('time',rt-201,25,DIM,.88);label(timer(game.s.time),rt-185,25,16,DIM,'left','Russo');
   if(lan.playing&&!modal){
@@ -590,7 +604,7 @@ function miniMap(){
   c.save(); c.beginPath();c.rect(x,y,w,h); c.clip();
   if(terrainImage())c.drawImage(overview,x,y,w,h);
   fill(x,y,w,h,'#091b30a6');
-  for(const o of ore)if(game.oreRemaining(o.i)>0)fill(x+o.x*w/W-1,y+o.y*h/H-1,2,2,o.type?GOLD:'#46eeff');
+  for(const o of ore)if(game.oreRemaining(o.i)>0)fill(x+o.x*w/W-1,y+o.y*h/H-1,2,2,o.type?'#2ee878':'#46eeff');
   for(const b of game.s.bonuses)if(b.readyAt<=game.s.time){
     const sx=x+b.x*w/W,sy=y+b.y*h/H;
     poly([sx-3,sy,sx,sy-3,sx+3,sy,sx,sy+3],bonusColor[b.kind],'#060923',.7);
@@ -661,6 +675,7 @@ function typeStatus(e){
   if(e.kind==='hq')return e.rally?ore[e.rally.node]?MINE_NAMES[ore[e.rally.node].type]:'Сбор назначен':'Командный центр';
   if(e.kind==='nova')return e.cooldown>0?'Заряд · '+Math.ceil(e.cooldown)+' с':'Готова к удару';
   if(e.kind==='relay')return '+8 к лимиту';
+  if(e.kind==='gas')return 'Запас газа · '+(Number.isInteger(e.gasNode)?game.oreRemaining(e.gasNode):0);
   if(e.kind==='tower')return 'Автооборона';
   if(e.kind==='lab')return e.study?'Изучение · '+Math.ceil(e.study.remaining)+' с':'Умения · '+labName(e.race);
   if(e.kind==='factory')return e.rally?'Сбор назначен':'Производство';
@@ -760,7 +775,7 @@ function showCost(cost,x,y,width){
   for(let j=0;j<(full?2:1);j++){
     const px=x+(full?(j-.5)*step:0);
     gem(j,px-(cost[j]>=100?13:10),y,.5);
-    label(String(cost[j]),px+6,y,13.5,game.s.stock[me][j]>=cost[j]?j?GOLD:CYAN:RED,'center','Exo');
+    label(String(cost[j]),px+6,y,13.5,game.s.stock[me][j]>=cost[j]?j?'#55fb8b':CYAN:RED,'center','Exo');
   }
   c.restore();
 }
@@ -1196,7 +1211,7 @@ function modalView(){
         ['Рамка','Удерживайте палец на карте и обведите отряд.'],
         ['Мини-карта','Касание переместит камеру. «Штаб» вернёт на базу.']
       ],[
-        ['Дроны','Коснитесь дрона, затем кристаллов или янтаря.'],
+        ['Дроны','Добывают кристаллы. Для газа постройте станцию на гейзере.'],
         ['Штаб','Сбор задаёт точку или залежь для новых дронов.'],
         ['Реактор','Каждый реактор даёт 8 мест для техники. Лимит 64.'],
         ['Турель','Автоматически стреляет по врагам поблизости.'],
@@ -1225,7 +1240,7 @@ function modalView(){
         ['Хитары','Донор делится здоровьем. Матка растит до 15 пчёл.']
       ],[
         ['Захват','Выберите умение и коснитесь цели в радиусе.'],
-        ['Союз','Дрон → Взлом → враг рядом. Цена 75 кристаллов и 20 янтаря.'],
+        ['Союз','Дрон → Взлом → враг рядом. Цена 75 кристаллов и 20 газа.'],
         ['Люмены','Гипноз на 25 с. Иллюзия на 35 с не наносит урона.'],
         ['Хитары','Заражение через 6 с обращает юнита другой расы.'],
         ['Технологии','Захватите дрона и выберите на его панели «Штаб».'],
@@ -1506,17 +1521,17 @@ function minePopup(){
   btn('mineC+',x+w-46,ry1+4,32,30,()=>apply({autoMine:true,mineC:Math.min(30,wantC+1)}),CYAN,true);
   label('+',x+w-30,ry1+19,19,CYAN,'center','Russo');
 
-  // Янтарь
+  // Газ
   const ry2=y+90;
-  plate(x+10,ry2,w-20,38,'#061322','#4b3f24',6);
+  plate(x+10,ry2,w-20,38,'#061322','#1e5438',6);
   gem(1,x+26,ry2+19,.86);
-  label('Янтарь',x+40,ry2+13,13.5,GOLD,'left','Russo',96);
+  label('Газ',x+40,ry2+13,13.5,'#55fb8b','left','Russo',96);
   label('сейчас: '+curA,x+40,ry2+28,11.5,DIM,'left','Exo',96);
   btn('mineA-',x+w-128,ry2+4,32,30,()=>apply({autoMine:true,mineA:Math.max(0,wantA-1)}),'',true);
-  label('−',x+w-112,ry2+19,19,GOLD,'center','Russo');
+  label('−',x+w-112,ry2+19,19,'#55fb8b','center','Russo');
   label(String(wantA),x+w-70,ry2+19,17,WHITE,'center','Russo',44);
-  btn('mineA+',x+w-46,ry2+4,32,30,()=>apply({autoMine:true,mineA:Math.min(30,wantA+1)}),GOLD,true);
-  label('+',x+w-30,ry2+19,19,GOLD,'center','Russo');
+  btn('mineA+',x+w-46,ry2+4,32,30,()=>apply({autoMine:true,mineA:Math.min(30,wantA+1)}),'#55fb8b',true);
+  label('+',x+w-30,ry2+19,19,'#55fb8b','center','Russo');
 
   // Быстрые пресеты по текущему числу дронов
   const py=y+136, tot=Math.max(1,allDrones.length);
@@ -1572,7 +1587,7 @@ function draw(){
   if(!['build','hangar','tech','lab','repairList','assaultList'].includes(mode)&&!modal)specialistBar();
   minePopup();
   tacticsPopup();
-  if(mode==='build'&&!modal)withPanelScale(676,390,buildMenu);
+  if(mode==='build'&&!modal)withPanelScale(676,478,buildMenu);
   if(mode==='hangar'&&!modal)withPanelScale(718,406,hangarMenu);
   if(mode==='tech'&&!modal)withPanelScale(718,482,techMenu);
   if(mode==='lab'&&!modal)withPanelScale(718,482,labMenu);
@@ -1777,24 +1792,24 @@ function raceMenu(){
   const stepOre=(idx,d)=>{setup.mapMenu=false;setup.ore[idx]=clamp((setup.ore[idx]||DEFAULT_ORE[idx])+d,1000,50000);lastView='';};
   const oreRowY=y+360;
   for(let i=0;i<2;i++){
-    const ox=l+18+i*351,col=i?GOLD:CYAN;
+    const ox=l+18+i*351,col=i?'#55fb8b':CYAN;
     plate(ox,oreRowY,339,44,'#081728','#36516a',6);
     gem(i,ox+20,oreRowY+22,.92);
-    label(i?'Янтарь в кучке':'Кристаллы в кучке',ox+38,oreRowY+22,14.5,DIM,'left','Exo',134);
+    label(i?'Газ в гейзере':'Кристаллы в кучке',ox+38,oreRowY+22,14.5,DIM,'left','Exo',134);
     btn('oreDec'+i,ox+174,oreRowY+4,38,36,()=>stepOre(i,-1000),'',true);
     label('−',ox+193,oreRowY+22,20,col,'center','Russo');
     label(String(setup.ore[i]),ox+254,oreRowY+22,17,col,'center','Russo',76);
     btn('oreInc'+i,ox+295,oreRowY+4,38,36,()=>stepOre(i,1000),'',true);
     label('+',ox+314,oreRowY+22,20,col,'center','Russo');
   }
-  // Стартовые ресурсы (кристаллы шаг 100, янтарь шаг 50)
+  // Стартовые ресурсы (кристаллы шаг 100, газ шаг 50)
   const stepStart=(idx,d)=>{setup.mapMenu=false;setup.startRes[idx]=clamp((setup.startRes[idx]??DEFAULT_START[idx])+d,idx?0:100,20000);lastView='';};
   const stRowY=y+410;
   for(let i=0;i<2;i++){
-    const ox=l+18+i*351,col=i?GOLD:CYAN,step=i?50:100;
+    const ox=l+18+i*351,col=i?'#55fb8b':CYAN,step=i?50:100;
     plate(ox,stRowY,339,44,'#081728','#36516a',6);
     gem(i,ox+20,stRowY+22,.92);
-    label(i?'Старт. янтарь':'Старт. кристаллы',ox+38,stRowY+22,14.5,DIM,'left','Exo',134);
+    label(i?'Старт. газ':'Старт. кристаллы',ox+38,stRowY+22,14.5,DIM,'left','Exo',134);
     btn('stDec'+i,ox+174,stRowY+4,38,36,()=>stepStart(i,-step),'',true);
     label('−',ox+193,stRowY+22,20,col,'center','Russo');
     label(String(setup.startRes[i]),ox+254,stRowY+22,17,col,'center','Russo',76);
@@ -1920,7 +1935,7 @@ function creativeMenu(){
     const stock=game.s.stock[me];
     const resRows=[
       [0,'Кристаллы',CYAN,[['0',0,true],['−500',-500],['+500',500],['+5К',5000],['50К',50000,true]]],
-      [1,'Янтарь',GOLD,[['0',0,true],['−250',-250],['+250',250],['+2.5К',2500],['50К',50000,true]]]
+      [1,'Газ','#55fb8b',[['0',0,true],['−250',-250],['+250',250],['+2.5К',2500],['50К',50000,true]]]
     ];
     resRows.forEach(([idx,title,col,steps],r)=>{
       const ry=y+98+r*52;
@@ -2148,25 +2163,27 @@ function creativeMenu(){
 function buildMenu(){
   const builder=view()[0];
   const notice=banner&&banner.end>elapsed;
-  const {x,y,l}=dialogPanel(668,382,notice?'':'СТРОИТЕЛЬСТВО');
+  const {x,y,l}=dialogPanel(668,470,notice?'':'СТРОИТЕЛЬСТВО');
   if(notice)label(banner.text,x,y+32,19,banner.color,'center','Exo',514);
   btn('closeBuild',l+601,y+12,49,40,clearMode);
   glyph('close',l+625,y+32);
   const choices=[
-    ['hq','Новая база · +16 мест'],['factory','Выпуск отрядов'],
-    ['relay',builder.race===1?'+8 мест · импульс':'+8 мест для отрядов'],['tower','Оборона базы'],
-    ['lab','Открывает умения расы'],['nova','Удар 900/320 · запуск 150/50']
+    ['hq','Новая база · +16 мест'],['gas','Добыча газа на гейзере'],
+    ['factory','Выпуск отрядов'],['relay',builder.race===1?'+8 мест · импульс':'+8 мест для отрядов'],
+    ['tower','Оборона базы'],['lab','Открывает умения расы'],
+    ['nova','Удар 900/320 · запуск 150/50']
   ];
   choices.forEach(([kind,detail],i)=>{
-    const a=units[kind],left=l+18+i%2*322,top=y+65+Math.floor(i/2)*102;
+    const a=units[kind],left=l+18+i%2*322,top=y+62+Math.floor(i/2)*99;
     const width=310;
-    btn('act-'+kind,left,top,width,91,()=>startAction(builder,kind),kind==='nova'?GOLD:kind==='lab'?CYAN:'');
-    iconSprite(kind,left+47,top+46,kind==='hq'?74:64,builder.race);
-    label(game.name(kind,me,builder.race),left+94,top+21,17.5,kind==='nova'?GOLD:kind==='lab'?CYAN:WHITE,'left','Russo',206);
-    label(detail,left+94,top+46,14.5,DIM,'left','Exo',206);
-    showCost(a.cost,left+138,top+70,100);
-    glyph('time',left+222,top+70,DIM,.75);
-    label(a.time+' с',left+238,top+70,15,DIM);
+    const tone=kind==='nova'?GOLD:kind==='gas'?'#55fb8b':kind==='lab'?CYAN:'';
+    btn('act-'+kind,left,top,width,90,()=>startAction(builder,kind),tone);
+    iconSprite(kind,left+47,top+45,kind==='hq'?74:64,builder.race);
+    label(game.name(kind,me,builder.race),left+94,top+21,17.5,tone||WHITE,'left','Russo',206);
+    label(detail,left+94,top+45,14.5,DIM,'left','Exo',206);
+    showCost(a.cost,left+138,top+69,100);
+    glyph('time',left+222,top+69,DIM,.75);
+    label(a.time+' с',left+238,top+69,15,DIM);
   });
 }
 function labMenu(){

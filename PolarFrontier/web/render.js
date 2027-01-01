@@ -309,31 +309,58 @@ function floorRing(e,col){
   }
 }
 function drawOre(o){
-  const x=o.x,y=o.y,amber=Boolean(o.type),col=amber?'#ff931a':'#00e5ff';
+  const x=o.x,y=o.y,isGas=Boolean(o.type),col=isGas?'#1cd564':'#00e5ff';
   const left=game?game.oreRemaining(o.i):DEFAULT_ORE[o.type];
   const img=art['ice'+o.type];
+  if(isGas){
+    const st=game?.gasStationOn?.(o.i);
+    if(st&&game.visible(st)){
+      if(left>0&&z>=.78){
+        const k=Math.floor(left/100)/10;
+        const txt=left>=1000?(Number.isInteger(k)?k+'К':k.toFixed(1)+'К'):String(left);
+        fill(x-16,y+19,32,10,'#04101db8');
+        label(txt,x,y+24,8.5,'#6effa8','center','Russo',30);
+      }
+      return;
+    }
+  }
+  const dw=img.width/ART_SCALE, dh=img.height/ART_SCALE;
   if(left<=0){
     c.save();c.globalAlpha=.24;
-    oval(x+2,y+2,amber?24:18,amber?10:8,'#01101dbb');
-    c.drawImage(img,x-(amber?28:23),y-(amber?28:25),img.width/ART_SCALE,img.height/ART_SCALE);
+    oval(x+2,y+2,isGas?24:18,isGas?10:8,'#01101dbb');
+    c.drawImage(img,x-dw*.5,y-(isGas?dh*.68:25),dw,dh);
     c.restore();
     return;
   }
   const ql=shaders.level;
-  oval(x+2,y+2,amber?27:21,amber?11:9,'#01101dbb');
+  oval(x+2,y+2,isGas?27:21,isGas?11:9,'#01101dbb');
   const camShift=(cam.x-x)*.042+(cam.y-y)*.054+cam.zoom*2.8;
   const shimmer=ql>0?.5+.5*Math.sin(camShift+o.i*1.9+elapsed*.9):0;
-  glow(x,y-5,amber?(ql>=2?49:41):(ql>=2?43:35),col,ql>=2?.24+.14*shimmer:.21+.06*shimmer);
-  c.drawImage(img,x-(amber?28:23),y-(amber?28:25),img.width/ART_SCALE,img.height/ART_SCALE);
-  if(ql>=1){
+  glow(x,y-5,isGas?(ql>=2?48:39):(ql>=2?43:35),col,ql>=2?.24+.14*shimmer:.21+.06*shimmer);
+  c.drawImage(img,x-dw*.5,y-(isGas?dh*.68:25),dw,dh);
+  if(isGas){
+    // Живые поднимающиеся клубы изумрудного газа из гейзера.
+    const puffs=ql>=2?4:ql>=1?3:2;
+    c.save();
+    for(let f=0;f<puffs;f++){
+      const ph=(elapsed*.55+f/puffs+o.i*.17)%1;
+      const px=x+Math.sin(ph*TAU+o.i*3+f*2)*5.5;
+      const py=y-12-ph*22;
+      const pr=2.6+ph*3.6;
+      c.globalAlpha=(1-ph)*(ql>=2?.58:.42);
+      oval(px,py,pr,pr*.82,'#36f282');
+      oval(px-pr*.22,py-pr*.22,pr*.45,pr*.38,'#a9ffc0');
+    }
+    c.restore();
+  }else if(ql>=1){
     // WebGL faceted crystal iridescence driven directly by camera pan & zoom.
-    shaders.draw(amber?4:3,x,y-7,amber?23:19,amber?17:14,ql>=2?.52:.30);
-    const palette=amber?['#ffd86b','#ff9b26','#fff0b8']:['#5ef6ff','#b59cff','#7effdf'];
+    shaders.draw(3,x,y-7,19,14,ql>=2?.52:.30);
+    const palette=['#5ef6ff','#b59cff','#7effdf'];
     const facets=ql>=2?5:3;
     c.save();
     for(let f=0;f<facets;f++){
       const ang=o.i*2.17+f*1.31;
-      const fx=x+Math.cos(ang)*(5+f*3.1)*(amber?1.08:.92);
+      const fx=x+Math.cos(ang)*(5+f*3.1)*.92;
       const fy=y-7+Math.sin(ang*1.7)*(3+f*1.9)-f*1.3;
       const wave=.5+.5*Math.sin(camShift*(1.15+f*.22)+f*2.09+o.i*3.1+elapsed*(.55+f*.12));
       const spec=Math.pow(wave,ql>=2?5:6);
@@ -351,17 +378,19 @@ function drawOre(o){
     }
     c.restore();
   }
-  const v=Math.pow(Math.max(0,Math.sin(3*elapsed+o.i*7+camShift*.65)),ql>=1?9:12);
-  if(v>.02){
-    const px=x+Math.sin(o.i*13+camShift*.18)*11,py=y-13;
-    glow(px,py,ql>=2?12:9,col,v);
-    fill(px-v*4.5,py,v*9,1,WHITE);fill(px,py-v*5.5,1,v*11,WHITE);
+  if(!isGas){
+    const v=Math.pow(Math.max(0,Math.sin(3*elapsed+o.i*7+camShift*.65)),ql>=1?9:12);
+    if(v>.02){
+      const px=x+Math.sin(o.i*13+camShift*.18)*11,py=y-13;
+      glow(px,py,ql>=2?12:9,col,v);
+      fill(px-v*4.5,py,v*9,1,WHITE);fill(px,py-v*5.5,1,v*11,WHITE);
+    }
   }
   if(z>=.78){
     const k=Math.floor(left/100)/10;
     const txt=left>=1000?(Number.isInteger(k)?k+'К':k.toFixed(1)+'К'):String(left);
     fill(x-15,y+7,30,10,'#04101db8');
-    label(txt,x,y+12,8.5,amber?'#ffd87a':'#8ef4ff','center','Russo',28);
+    label(txt,x,y+12,8.5,isGas?'#6effa8':'#8ef4ff','center','Russo',28);
   }
 }
 const bonusColor={damage:'#ff8a4c',health:'#ff738c',regen:'#65ffac',burst:'#ffd057'};
@@ -574,7 +603,7 @@ function drawEntity(e){
   const hover=a.air?(k==='cruiser'?17:12)+1.5*Math.sin(elapsed*3+e.id):k==='drone'?2+Math.sin(elapsed*4+e.id):0;
   const sy=y-hover;
   if(e.mine>=0&&e.mining>0){
-    const m=ore[e.mine], p=m.type?GOLD:CYAN, mx=m.x+3*Math.sin(elapsed*8),my=m.y-6;
+    const m=ore[e.mine], p=m.type?'#3dff8a':CYAN, mx=m.x+3*Math.sin(elapsed*8),my=m.y-6;
     line(x,sy,mx,my,p+'55',3);line(x,sy,mx,my,p,1);glow(mx,my,6+2*Math.cos(34*elapsed),p);
     for(let i=0;i<3;i++){
       const q=(elapsed*2+i*.33)%1;
@@ -707,8 +736,23 @@ function drawEntity(e){
         fill(x-24,y+16,48*(1-e.cooldown/NOVA_RELOAD),2,GOLD);
       }
     }
+    if(k==='gas'){
+      const activeGas=Number.isInteger(e.gasNode)?game.oreRemaining(e.gasNode)>0:true;
+      const gp=.5+.5*Math.sin(elapsed*2.6+e.id);
+      glow(x,y-22,activeGas?24:12,'#1cd564',activeGas?.26+.14*gp:.10);
+      if(activeGas&&shaders.level>=1){
+        c.save();
+        for(let i=0;i<3;i++){
+          const ph=(elapsed*.5+i/3+e.id*.13)%1;
+          const gx=x+Math.sin(ph*TAU+e.id+i*2)*4, gy=y-36-ph*16;
+          c.globalAlpha=(1-ph)*.48;
+          oval(gx,gy,2.2+ph*2.4,1.8+ph*2,'#55fb8b');
+        }
+        c.restore();
+      }
+    }
     if(k==='factory'&&e.queue.length)glow(x,y-3,22,col,.45+.25*Math.sin(elapsed*6));
-    if(k!=='lab'&&(elapsed*1.5%1)<.45){
+    if(k!=='lab'&&k!=='gas'&&(elapsed*1.5%1)<.45){
       const dx=k==='hq'?-24:k==='factory'?23:k==='tower'?7:13;
       glow(x+dx,y-h*.48,4,k==='hq'?GOLD:col,.75);
     }
@@ -717,7 +761,7 @@ function drawEntity(e){
       oval(x+4+Math.sin(i*6+t*3+e.id)*9,y-10-r*.4-23*t,4+t*6,4+t*7,'rgba(15,20,28,'+(1-t)*.64+')');
     }
   }
-  if(e.cargo)glow(x,sy,5,e.resource?GOLD:CYAN);
+  if(e.cargo)glow(x,sy,5,e.resource?'#3dff8a':CYAN);
   const isAlly=e.team!==me&&game.allied(e.team,me);
   const top=sy-(a.building?h*.7:k==='cruiser'?h*.36:r*.95);
   const width=Math.round(Math.max(k==='escort'?12:20,r*1.38)),bx=Math.round(x-width/2),by=Math.round(top-6);
@@ -1109,7 +1153,7 @@ function fx(f){
       else line(xx,yy,xx+4*Math.cos(ang),yy+4*Math.sin(ang),GOLD,1.3);
     }
   }else if(f.type==='income'){
-    if(f.team===me){label('+'+f.amount,x,y-15-v*16,10,f.res?GOLD:CYAN,'center','Russo');}
+    if(f.team===me){label('+'+f.amount,x,y-15-v*16,10,f.res?'#55fb8b':CYAN,'center','Russo');}
   }else{
     const tint=f.type==='target'?RED:CYAN;
     oval(x,y,6+v*18,4+v*12,null,tint,1.2);
@@ -1194,6 +1238,22 @@ function drawBaseGlows(inView){
 function drawPlacementZones(origin,end){
   const isStamp=mode==='creativePlace';
   if(isStamp&&!units[plan]?.building)return;
+  if(plan==='gas'){
+    c.save();
+    c.setLineDash([6,4]);c.lineDashOffset=-elapsed*12;
+    const pulse=.5+.5*Math.sin(elapsed*4.5);
+    for(const o of ore){
+      if(o.type!==1)continue;
+      if(o.x+48<origin.x||o.x-48>end.x||o.y+48<origin.y||o.y-48>end.y)continue;
+      const busy=Boolean(game.gasStationOn(o.i))||game.oreRemaining(o.i)<=0;
+      const hitCur=cursor&&dist(o,cursor)<=48;
+      const col=busy?RED:'#3dff8a';
+      const r=units.gas.r+6+(!busy?pulse*3:0);
+      oval(o.x,o.y,r,r*YS,busy?'#ff2e2e24':hitCur?'#28ff8844':'#28ff8822',col,hitCur?2.2:1.5);
+    }
+    c.restore();
+    return;
+  }
   const newR=units[plan].r,pad=newR+(isStamp?4:8);
   const free=isStamp||(game.isCreativeOwner(me)&&game.s.creative.freeBuild);
   c.save();
@@ -1397,10 +1457,12 @@ function paintWorld(){
     fill(s.x-23,s.y-54,46,15,'#250a19ed');label(timer.toFixed(1)+' с',s.x,s.y-46,12,GOLD,'center','Russo');
   }
   if((mode==='place'||mode==='creativePlace')&&cursor){
-    const {x,y}=cursor;
+    const snapG=plan==='gas'?game.gasNodeAt(cursor,48):null;
+    const pos=snapG?point(snapG.x,snapG.y):cursor;
+    const {x,y}=pos;
     const cr=game.s.creative||{},pt=mode==='creativePlace'?(cr.placeTeam||0):me;
     const pr=mode==='creativePlace'?(validRace(cr.placeRace)?cr.placeRace:game.s.races[pt]):actor?.race;
-    const valid=mode==='creativePlace'?!game.creativePreview(plan,pt,cursor):!game.previewPlace(me,plan,cursor);
+    const valid=mode==='creativePlace'?!game.creativePreview(plan,pt,pos):!game.previewPlace(me,plan,pos);
     const col=valid?LIME:RED, r=units[plan].r;
     oval(x,y,r+7,(r+7)*.7,col+'55',col,1.75);
     c.save();c.globalAlpha=.74;imageUnit(plan,pt,units[plan].building?0:(pt?4:7),x,y,1,pr);c.restore();
