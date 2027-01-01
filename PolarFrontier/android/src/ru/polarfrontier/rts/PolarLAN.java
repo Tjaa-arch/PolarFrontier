@@ -1,5 +1,8 @@
 package ru.polarfrontier.rts;
 
+import android.content.Context;
+import android.net.wifi.WifiManager;
+import android.os.Build;
 import android.webkit.JavascriptInterface;
 
 import java.io.BufferedInputStream;
@@ -44,7 +47,36 @@ public final class PolarLAN {
     private static final int SNAPSHOT = 4096, TIMEOUT = 10000, PING = 2000;
 
     private final ExecutorService control = Executors.newSingleThreadExecutor();
+    private final WifiManager.WifiLock wifiLock;
     private volatile Session active;
+
+    PolarLAN(Context context) {
+        WifiManager.WifiLock lock = null;
+        if (context != null) {
+            try {
+                WifiManager wm = (WifiManager) context.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    int mode = Build.VERSION.SDK_INT >= 29
+                            ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                            : WifiManager.WIFI_MODE_FULL_HIGH_PERF;
+                    lock = wm.createWifiLock(mode, "PolarFrontier:LAN");
+                    lock.setReferenceCounted(false);
+                }
+            } catch (Exception ignored) {}
+        }
+        this.wifiLock = lock;
+    }
+
+    private void holdWifi(boolean on) {
+        if (wifiLock == null) return;
+        try {
+            if (on) {
+                if (!wifiLock.isHeld()) wifiLock.acquire();
+            } else if (wifiLock.isHeld()) {
+                wifiLock.release();
+            }
+        } catch (Exception ignored) {}
+    }
 
     @JavascriptInterface public void host() { begin(true, "", null); }
 
@@ -58,12 +90,14 @@ public final class PolarLAN {
     private synchronized void begin(boolean host, String address, String secret) {
         close();
         if (control.isShutdown()) return;
+        holdWifi(true);
         Session room = new Session(host);
         active = room;
         control.execute(() -> room.start(address, secret));
     }
 
     @JavascriptInterface public synchronized void close() {
+        holdWifi(false);
         Session old = active;
         active = null; // All future events from old sockets become unreachable.
         if (old != null) {
@@ -518,6 +552,11 @@ public final class PolarLAN {
             this.session = session;
             this.socket = socket;
             socket.setTcpNoDelay(true);
+            try { socket.setTrafficClass(0x10); } catch (Exception ignored) {}
+            try {
+                socket.setSendBufferSize(48 * 1024);
+                socket.setReceiveBufferSize(64 * 1024);
+            } catch (Exception ignored) {}
             socket.setSoTimeout(session.relay == null ? 3000 : session.host ? 5000 : 20000);
             InputStream in = socket.getInputStream();
             OutputStream out = socket.getOutputStream();
@@ -610,7 +649,7 @@ public final class PolarLAN {
                         count = 0;
                     }
                     // After an internet hiccup a few seconds of messages arrive at once.
-                    if (++count > (session.relay != null ? 400 : session.host ? 100 : 40)) throw new IOException();
+                    if (++count > (session.relay != null ? 400 : 180)) throw new IOException();
                     if (length == 0) continue;
                     byte[] bytes = new byte[length];
                     input.readFully(bytes);

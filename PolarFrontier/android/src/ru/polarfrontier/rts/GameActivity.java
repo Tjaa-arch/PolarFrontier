@@ -45,7 +45,7 @@ public final class GameActivity extends Activity {
             + "if(typeof ready!=='undefined'&&ready&&typeof draw==='function')draw();}"
             + "})();";
     private WebView game;
-    private final PolarLAN lan = new PolarLAN();
+    private PolarLAN lan;
     private float cutoutL, cutoutT, cutoutR, cutoutB;
 
     private String cutoutJs() {
@@ -195,6 +195,7 @@ public final class GameActivity extends Activity {
         settings.setSupportZoom(false);
         settings.setMediaPlaybackRequiresUserGesture(false);
         if (Build.VERSION.SDK_INT >= 29) settings.setForceDark(WebSettings.FORCE_DARK_OFF);
+        lan = new PolarLAN(this);
         game.setWebViewClient(new GameFiles(getAssets()));
         game.addJavascriptInterface(lan, "PolarLAN");
 
@@ -304,7 +305,7 @@ public final class GameActivity extends Activity {
         WebView target = game;
         game = null;
         target.removeJavascriptInterface("PolarLAN");
-        lan.destroy();
+        if (lan != null) lan.destroy();
         ((FrameLayout) target.getParent()).removeView(target);
         target.destroy();
         super.onDestroy();

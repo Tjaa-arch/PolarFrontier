@@ -660,7 +660,7 @@ function nextFrame(now){
         }else{
           carry+=dt*speed;
           while(carry>=STEP){game.step();carry-=STEP;}
-          if(lan.playing&&!transition&&(elapsed-lan.lastSync>=.12||game.s.result))lan.broadcast();
+          if(lan.playing&&!transition&&(elapsed-lan.lastSync>=.062||game.s.result))lan.broadcast();
         }
       }
       for(const f of game.effects)if(!f.processed){

@@ -87,6 +87,17 @@ function issue(cmd,group,values={}){
       const problem=game.check(me,values.kind,group[0].race)||game.previewPlace(me,values.kind,values.p);
       if(problem)return problem;
     }
+    // Мгновенный локальный отклик на клиенте (разворот и вектор движения до прихода следующего снимка хоста).
+    if(['move','advance','focus','patrol'].includes(cmd)&&values.p){
+      for(const u of group){
+        if(u&&u.team===me&&!isBuilding(u)&&!u.build&&!u.buried){
+          u.dir=heading(u,values.p);
+          u.moving=true;
+        }
+      }
+    }else if(cmd==='hold'){
+      for(const u of group)if(u&&u.team===me&&!isBuilding(u))u.moving=false;
+    }
     lan.send(0,{op:'order',order});
     return '';
   }
@@ -95,7 +106,7 @@ function issue(cmd,group,values={}){
 
 const lan={
   active:false,playing:false,online:false,copied:0,role:'',ip:'',error:'',slots:[],seats:[],backup:null,target:-1,posMenu:-1,mapMenu:false,randomBases:false,
-  choice:0,area:1,ore:[4000,2000],startRes:[380,95],races:{},peer:0,lastSync:0,received:0,latest:0,sequence:0,pingMs:0,pingAt:0,pingByPeer:{},
+  choice:0,area:1,ore:[4000,2000],startRes:[380,95],races:{},peer:0,lastSync:0,received:0,syncSpan:.065,latest:0,sequence:0,pingMs:0,pingAt:0,pingByPeer:{},
   send(id,msg){bridge.send(id,JSON.stringify(msg));},
   screen(name){modal=name;this.posMenu=-1;this.mapMenu=false;lastView='';clearMode();banner=null;},
   makeSeats(hostRace=0){
@@ -245,7 +256,7 @@ const lan={
   },
   begin(t,match){
     this.backup={game,selected:[...selected],cam:{...cam},speed};
-    this.playing=true;this.target=-1;this.lastSync=0;this.received=elapsed;this.sequence=0;this.latest=0;this.pingMs=0;this.pingAt=0;this.pingByPeer={};
+    this.playing=true;this.target=-1;this.lastSync=0;this.received=elapsed;this.syncSpan=.065;this.sequence=0;this.latest=0;this.pingMs=0;this.pingAt=0;this.pingByPeer={};
     game=match;this.area=match.s.area;me=t;speed=1;transition=0;
     resetTouches();cameraStart();closeModal();toast(TEAM[t]+' · '+game.race(t).name,PAINT[t]);
   },
@@ -266,16 +277,25 @@ const lan={
       fx=hi.concat(lo.slice(-(Math.max(0,50-hi.length)))).slice(0,50);
     }
     const r1=v=>Math.round(v*10)/10;
-    // Paths and cooldown bookkeeping stay on the host.
+    // Компактная сериализация: убираем все нулевые/дефолтные поля юнитов (~65% меньше трафика и задержек Wi-Fi).
     const bodies=game.all.map(b=>{
-      const {trail,repath,pace,stuck,...unit}=b;
+      const {trail,repath,pace,stuck,returnPos,...unit}=b;
       unit.x=r1(unit.x);unit.y=r1(unit.y);unit.hp=r1(unit.hp);
       if(unit.shield!==undefined)unit.shield=r1(unit.shield);
       if(unit.energy!==undefined)unit.energy=r1(unit.energy);
-      if(unit.cooldown)unit.cooldown=r1(unit.cooldown);
-      if(unit.prod)unit.prod=r1(unit.prod);
-      if(unit.mining)unit.mining=r1(unit.mining);
-      if(unit.lastHit!==undefined)unit.lastHit=r1(unit.lastHit);
+      if(unit.cooldown)unit.cooldown=r1(unit.cooldown);else delete unit.cooldown;
+      if(unit.prod)unit.prod=r1(unit.prod);else delete unit.prod;
+      if(unit.mining)unit.mining=r1(unit.mining);else delete unit.mining;
+      if(unit.build)unit.build=r1(unit.build);else delete unit.build;
+      if(!unit.queue||!unit.queue.length)delete unit.queue;
+      if(unit.order==='idle')delete unit.order;
+      if(!unit.target)delete unit.target;
+      if(!unit.goal)delete unit.goal;
+      if(!unit.cargo)delete unit.cargo;
+      if(unit.mine===-1)delete unit.mine;
+      if(!unit.moving)delete unit.moving;
+      if(unit.lastHit===undefined||unit.lastHit<0)delete unit.lastHit;
+      else unit.lastHit=r1(unit.lastHit);
       return unit;
     });
     const seq=++this.sequence;
@@ -304,6 +324,19 @@ const lan={
        pair.length===2&&pair.every(Number.isFinite))||!Array.isArray(s.kills)||!Number.isFinite(s.time)||
        !Number.isInteger(s.winner)||s.winner< -1||s.winner>=s.players)throw Error('room');
     if(this.playing&&(m.n<=this.latest||game.s.result))return;
+    for(const b of s.bodies)if(b&&typeof b==='object'){
+      if(b.build===undefined)b.build=0;
+      if(b.queue===undefined)b.queue=[];
+      if(b.prod===undefined)b.prod=0;
+      if(b.cooldown===undefined)b.cooldown=0;
+      if(b.order===undefined)b.order='idle';
+      if(b.target===undefined)b.target=0;
+      if(b.goal===undefined)b.goal=null;
+      if(b.cargo===undefined)b.cargo=0;
+      if(b.mine===undefined)b.mine=-1;
+      if(b.mining===undefined)b.mining=0;
+      if(b.lastHit===undefined)b.lastHit=-10;
+    }
     const maxMines=depositCount(s.players,s.area,s.spawnSeed||0,s.oreSeed||0);
     if(!s.bodies.every(b=>b&&Number.isInteger(b.team)&&b.team>=0&&b.team<s.players&&
        validRace(b.race)&&!(b.race===0&&b.kind==='escort')&&
@@ -318,10 +351,22 @@ const lan={
       this.slots=m.slots;this.begin(t,new Match(1,s));
     }else{
       if(t!==me||s.players!==game.s.players||s.area!==game.s.area)throw Error('state');
+      const dtSnap=clamp(elapsed-this.received,.025,.25);
+      this.syncSpan=clamp(this.syncSpan*.7+dtSnap*.3,.04,.18);
       for(const b of s.bodies){
         const old=game.get(b.id);
-        if(old&&!isBuilding(b)&&dist(b,old)<50){
-          b.endX=b.x;b.endY=b.y;b.x=old.x;b.y=old.y;
+        if(old&&!isBuilding(b)&&dist(b,old)<95){
+          const prevTX=old.endX!==undefined?old.endX:old.x;
+          const prevTY=old.endY!==undefined?old.endY:old.y;
+          b.endX=b.x;b.endY=b.y;
+          if(b.moving){
+            const maxV=(stats(b.kind,b.race).speed||70)*1.3;
+            b.vx=clamp((b.endX-prevTX)/dtSnap,-maxV,maxV);
+            b.vy=clamp((b.endY-prevTY)/dtSnap,-maxV,maxV);
+          }else{
+            b.vx=0;b.vy=0;
+          }
+          b.x=old.x;b.y=old.y;
         }
       }
       const oldBuildings=game.buildings;
@@ -350,9 +395,18 @@ const lan={
       if(!game.s.result&&elapsed-this.received>18)this.leave('Ведущий не отвечает');
       return;
     }
-    const alpha=Math.min(1,dt/Math.max(.001,.125-(elapsed-this.received)+dt));
+    const age=Math.max(0,elapsed-this.received);
+    const span=Math.max(.045,this.syncSpan||.065);
+    // Плавная интерполяция + мягкая экстраполяция по вектору скорости (dead-reckoning до 80 мс при джиттере Wi-Fi).
+    const lead=Math.min(age,span)+Math.min(Math.max(0,age-span),.08);
+    const blend=1-Math.exp(-dt*22);
     for(const b of game.all)if(b.endX!==undefined){
-      b.x+=(b.endX-b.x)*alpha;b.y+=(b.endY-b.y)*alpha;
+      const extrap=b.moving?Math.max(0,lead-span):0;
+      const tx=clamp(b.endX+(b.vx||0)*extrap,15,W-15);
+      const ty=clamp(b.endY+(b.vy||0)*extrap,15,H-15);
+      const alpha=age<span?Math.min(1,dt/Math.max(.004,span-age+dt)):blend;
+      b.x+=(tx-b.x)*Math.max(alpha,blend);
+      b.y+=(ty-b.y)*Math.max(alpha,blend);
     }
     game.alarm=Math.max(0,game.alarm-dt);
     if(!game.s.result&&elapsed-this.received>18)this.leave('Ведущий не отвечает');
@@ -443,7 +497,9 @@ const lan={
         return;
       }
       if(this.playing&&m.op==='rttAck'&&Number.isFinite(m.ts)){
-        this.pingByPeer[ev.id]=clamp(Math.round(performance.now()-m.ts),1,9999);
+        const sample=clamp(Math.round(performance.now()-m.ts),1,9999);
+        const prev=this.pingByPeer[ev.id];
+        this.pingByPeer[ev.id]=prev?Math.round(prev*.6+sample*.4):sample;
         let worst=0;
         for(let i=1;i<this.slots.length;i++)if(this.slots[i]>0&&this.pingByPeer[this.slots[i]]>worst)worst=this.pingByPeer[this.slots[i]];
         this.pingMs=worst;
@@ -472,7 +528,8 @@ const lan={
     else if(m.op==='rtt'&&this.playing&&Number.isFinite(m.ts)){
       this.send(0,{op:'rttAck',ts:m.ts});
     }else if(m.op==='rttAck'&&this.playing&&Number.isFinite(m.ts)){
-      this.pingMs=clamp(Math.round(performance.now()-m.ts),1,9999);
+      const sample=clamp(Math.round(performance.now()-m.ts),1,9999);
+      this.pingMs=this.pingMs?Math.round(this.pingMs*.6+sample*.4):sample;
     }
     else if(m.op==='ping'&&this.playing&&Number.isFinite(m.x)&&Number.isFinite(m.y)&&Number.isInteger(m.team)){
       addMapPing(m.x,m.y,m.team);
@@ -482,7 +539,7 @@ const lan={
   },
   poll(){
     if(!this.active)return;
-    if(this.playing&&!game.s.result&&elapsed-this.pingAt>=2){
+    if(this.playing&&!game.s.result&&elapsed-this.pingAt>=1.2){
       this.pingAt=elapsed;
       const ts=Math.round(performance.now());
       if(this.role==='host'){

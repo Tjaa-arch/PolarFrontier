@@ -34,6 +34,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -69,8 +70,48 @@ public final class PolarFrontierPC {
         "  let active = false;\n" +
         "  let polling = false;\n" +
         "  let flushing = false;\n" +
+        "  let stream = null;\n" +
         "  const queue = [];\n" +
         "  const sendQueue = [];\n" +
+        "  function ingest(txt) {\n" +
+        "    if (!txt || txt === '[]') return;\n" +
+        "    try {\n" +
+        "      const list = JSON.parse(txt);\n" +
+        "      if (!Array.isArray(list) || !list.length) return;\n" +
+        "      for (let i = 0; i < list.length; i++) {\n" +
+        "        const ev = list[i];\n" +
+        "        if (ev && ev.type === 'data' && typeof ev.data === 'string' && ev.data.length > 4096) {\n" +
+        "          for (let j = queue.length - 1; j >= 0; j--) {\n" +
+        "            const q = queue[j];\n" +
+        "            if (q && q.type === 'data' && q.id === ev.id && typeof q.data === 'string' && q.data.length > 4096) {\n" +
+        "              queue.splice(j, 1);\n" +
+        "            }\n" +
+        "          }\n" +
+        "        }\n" +
+        "        if (queue.length >= 128) queue.shift();\n" +
+        "        queue.push(ev);\n" +
+        "      }\n" +
+        "    } catch (e) {}\n" +
+        "  }\n" +
+        "  function openStream() {\n" +
+        "    if (stream || typeof EventSource === 'undefined') return;\n" +
+        "    try {\n" +
+        "      stream = new EventSource('/api/lan/stream');\n" +
+        "      stream.onmessage = e => { if (active) ingest(e.data); };\n" +
+        "      stream.onerror = () => { if (!active && stream) { stream.close(); stream = null; } };\n" +
+        "    } catch (e) { stream = null; }\n" +
+        "  }\n" +
+        "  function closeStream() {\n" +
+        "    if (stream) { try { stream.close(); } catch (e) {} stream = null; }\n" +
+        "  }\n" +
+        "  function fastPost(url, body) {\n" +
+        "    fetch(url, {\n" +
+        "      method: 'POST',\n" +
+        "      cache: 'no-store',\n" +
+        "      headers: {'Content-Type': 'text/plain; charset=utf-8'},\n" +
+        "      body: body == null ? '' : String(body)\n" +
+        "    }).then(r => r && r.body ? r.arrayBuffer() : null).catch(() => {});\n" +
+        "  }\n" +
         "  function enqueuePost(url, body, coalesceKey) {\n" +
         "    const payload = body == null ? '' : String(body);\n" +
         "    if (coalesceKey) {\n" +
@@ -114,47 +155,27 @@ public final class PolarFrontierPC {
         "    });\n" +
         "  }\n" +
         "  async function pump() {\n" +
-        "    if (polling || !active) return;\n" +
+        "    if (polling || !active || (stream && stream.readyState === 1)) return;\n" +
         "    polling = true;\n" +
         "    try {\n" +
         "      const res = await fetch('/api/lan/poll', {cache: 'no-store'});\n" +
-        "      if (res.ok) {\n" +
-        "        const txt = await res.text();\n" +
-        "        if (txt && txt !== '[]') {\n" +
-        "          const list = JSON.parse(txt);\n" +
-        "          if (Array.isArray(list) && list.length) {\n" +
-        "            for (let i = 0; i < list.length; i++) {\n" +
-        "              const ev = list[i];\n" +
-        "              if (ev && ev.type === 'data' && typeof ev.data === 'string' && ev.data.length > 4096) {\n" +
-        "                for (let j = queue.length - 1; j >= 0; j--) {\n" +
-        "                  const q = queue[j];\n" +
-        "                  if (q && q.type === 'data' && q.id === ev.id && typeof q.data === 'string' && q.data.length > 4096) {\n" +
-        "                    queue.splice(j, 1);\n" +
-        "                  }\n" +
-        "                }\n" +
-        "              }\n" +
-        "              if (queue.length >= 128) queue.shift();\n" +
-        "              queue.push(ev);\n" +
-        "            }\n" +
-        "          }\n" +
-        "        }\n" +
-        "      }\n" +
+        "      if (res.ok) ingest(await res.text());\n" +
         "    } catch (e) {}\n" +
         "    polling = false;\n" +
         "  }\n" +
-        "  setInterval(() => { if (active) pump(); }, 30);\n" +
+        "  setInterval(() => { if (active) pump(); }, 25);\n" +
         "  setInterval(() => {\n" +
         "    fetch('/api/ping', {cache: 'no-store'}).then(r => r.arrayBuffer()).catch(() => {});\n" +
         "  }, 2500);\n" +
         "  window.addEventListener('beforeunload', () => {\n" +
+        "    closeStream();\n" +
         "    if (navigator.sendBeacon) navigator.sendBeacon('/api/quit', '1');\n" +
         "  });\n" +
         "  window.PolarLAN = {\n" +
-        "    host() { active = true; queue.length = 0; sendQueue.length = 0; enqueuePost('/api/lan/host', ''); setTimeout(pump, 40); },\n" +
-        "    join(ip) { active = true; queue.length = 0; sendQueue.length = 0; enqueuePost('/api/lan/join', ip || ''); setTimeout(pump, 40); },\n" +
-        "    hostOnline(address, key) { active = true; queue.length = 0; sendQueue.length = 0; enqueuePost('/api/online/host', new URLSearchParams({address, secret: key})); setTimeout(pump, 40); },\n" +
-        "    joinOnline(address, code) { active = true; queue.length = 0; sendQueue.length = 0; enqueuePost('/api/online/join', new URLSearchParams({address, secret: code})); setTimeout(pump, 40); },\n" +
-        "    // Promises. Only the PC version can install a server.\n" +
+        "    host() { active = true; queue.length = 0; sendQueue.length = 0; openStream(); enqueuePost('/api/lan/host', ''); setTimeout(pump, 20); },\n" +
+        "    join(ip) { active = true; queue.length = 0; sendQueue.length = 0; openStream(); enqueuePost('/api/lan/join', ip || ''); setTimeout(pump, 20); },\n" +
+        "    hostOnline(address, key) { active = true; queue.length = 0; sendQueue.length = 0; openStream(); enqueuePost('/api/online/host', new URLSearchParams({address, secret: key})); setTimeout(pump, 20); },\n" +
+        "    joinOnline(address, code) { active = true; queue.length = 0; sendQueue.length = 0; openStream(); enqueuePost('/api/online/join', new URLSearchParams({address, secret: code})); setTimeout(pump, 20); },\n" +
         "    vps: {\n" +
         "      start(form) { return ask('/api/vps/start', form); },\n" +
         "      status() { return ask('/api/vps/status'); },\n" +
@@ -162,12 +183,13 @@ public final class PolarFrontierPC {
         "      cancel() { return ask('/api/vps/cancel'); },\n" +
         "      check(address, key) { return ask('/api/online/check', {address, secret: key}); }\n" +
         "    },\n" +
-        "    close() { active = false; queue.length = 0; sendQueue.length = 0; enqueuePost('/api/lan/close', ''); },\n" +
+        "    close() { active = false; queue.length = 0; sendQueue.length = 0; closeStream(); enqueuePost('/api/lan/close', ''); },\n" +
         "    lock() { enqueuePost('/api/lan/lock', ''); },\n" +
         "    send(to, data) {\n" +
         "      const s = data || '';\n" +
-        "      const key = s.length > 4096 ? ('snap:' + to) : '';\n" +
-        "      enqueuePost('/api/lan/send?to=' + encodeURIComponent(String(to)), s, key);\n" +
+        "      const url = '/api/lan/send?to=' + encodeURIComponent(String(to));\n" +
+        "      if (s.length <= 4096) fastPost(url, s);\n" +
+        "      else enqueuePost(url, s, 'snap:' + to);\n" +
         "    },\n" +
         "    poll() {\n" +
         "      if (!queue.length) return '[]';\n" +
@@ -213,11 +235,59 @@ public final class PolarFrontierPC {
             }
             server = bound;
         }
-        server.setExecutor(Executors.newFixedThreadPool(8, r -> {
+        server.setExecutor(Executors.newFixedThreadPool(12, r -> {
             Thread t = new Thread(r, "PolarPC-HTTP");
             t.setDaemon(true);
             return t;
         }));
+
+        final CopyOnWriteArrayList<OutputStream> sseStreams = new CopyOnWriteArrayList<>();
+        final Object ssePushLock = new Object();
+        final Runnable pushToStreams = () -> {
+            if (sseStreams.isEmpty()) return;
+            synchronized (ssePushLock) {
+                if (sseStreams.isEmpty()) return;
+                String json = lan.poll();
+                if ("[]".equals(json)) return;
+                byte[] frame = ("data: " + json + "\n\n").getBytes(StandardCharsets.UTF_8);
+                for (OutputStream os : sseStreams) {
+                    try {
+                        os.write(frame);
+                        os.flush();
+                    } catch (IOException dead) {
+                        sseStreams.remove(os);
+                        try { os.close(); } catch (IOException ignored) {}
+                    }
+                }
+            }
+        };
+        lan.setOnEvent(pushToStreams);
+
+        server.createContext("/api/lan/stream", ex -> {
+            lastPing.set(System.currentTimeMillis());
+            Headers h = ex.getResponseHeaders();
+            h.set("Content-Type", "text/event-stream; charset=utf-8");
+            h.set("Cache-Control", "no-store");
+            h.set("Connection", "keep-alive");
+            ex.sendResponseHeaders(200, 0);
+            OutputStream os = ex.getResponseBody();
+            sseStreams.add(os);
+            pushToStreams.run();
+            try {
+                byte[] ka = ": ka\n\n".getBytes(StandardCharsets.UTF_8);
+                while (sseStreams.contains(os)) {
+                    Thread.sleep(10000);
+                    lastPing.set(System.currentTimeMillis());
+                    synchronized (ssePushLock) {
+                        os.write(ka);
+                        os.flush();
+                    }
+                }
+            } catch (Exception closed) {
+                sseStreams.remove(os);
+                try { os.close(); } catch (IOException ignored) {}
+            }
+        });
 
         server.createContext("/pc-bridge.js", ex -> {
             byte[] data = PC_BRIDGE_JS.getBytes(StandardCharsets.UTF_8);
@@ -522,6 +592,9 @@ public final class PolarFrontierPC {
             return t;
         });
         private volatile Session active;
+        private volatile Runnable onEvent;
+
+        public void setOnEvent(Runnable cb) { this.onEvent = cb; }
 
         public void host() { begin(true, "", null); }
 
@@ -535,7 +608,7 @@ public final class PolarFrontierPC {
         private synchronized void begin(boolean host, String address, String secret) {
             close();
             if (control.isShutdown()) return;
-            Session room = new Session(host);
+            Session room = new Session(host, onEvent);
             active = room;
             control.execute(() -> room.start(address, secret));
         }
@@ -742,6 +815,7 @@ public final class PolarFrontierPC {
 
         private static class Session {
             final boolean host;
+            final Runnable onEvent;
             final Peer[] peers = new Peer[4];
             final ArrayDeque<Event> events = new ArrayDeque<>();
             final Object seating = new Object();
@@ -752,7 +826,14 @@ public final class PolarFrontierPC {
             boolean locked;
             Event latest;
 
-            Session(boolean host) { this.host = host; }
+            Session(boolean host, Runnable onEvent) { this.host = host; this.onEvent = onEvent; }
+
+            private void notifyReady() {
+                Runnable cb = onEvent;
+                if (cb != null) {
+                    try { cb.run(); } catch (Exception ignored) {}
+                }
+            }
 
             void start(String ip, String secret) {
                 if (stopped) return;
@@ -774,6 +855,7 @@ public final class PolarFrontierPC {
                             synchronized (this) {
                                 events.add(new Event("host", 0, "Без Wi-Fi · с ботами"));
                             }
+                            notifyReady();
                             return;
                         }
                         server = new ServerSocket();
@@ -783,6 +865,7 @@ public final class PolarFrontierPC {
                         synchronized (this) {
                             events.add(new Event("host", 0, local.getHostAddress()));
                         }
+                        notifyReady();
                         async("accept", this::listen);
                     } else {
                         InetAddress target;
@@ -832,6 +915,7 @@ public final class PolarFrontierPC {
                         if (stopped) return;
                         events.add(new Event("host", 0, relay.address() + "/" + room[1]));
                     }
+                    notifyReady();
                     while (!stopped) {
                         String line = Relay.line(control);
                         if (line.equals("PING")) Relay.say(control, "PING");
@@ -893,6 +977,7 @@ public final class PolarFrontierPC {
                     events.add(new Event("join", id, null));
                     peer.start(id);
                 }
+                notifyReady();
                 return true;
             }
 
@@ -922,6 +1007,7 @@ public final class PolarFrontierPC {
                     events.add(new Event("joined", id, null));
                     peer.start(0);
                 }
+                notifyReady();
             }
 
             synchronized void lock(ExecutorService control) {
@@ -947,23 +1033,28 @@ public final class PolarFrontierPC {
                 }
             }
 
-            synchronized void receive(Peer peer, String value) throws IOException {
-                if (stopped || peers[peer.id] != peer) return;
-                Event event = new Event("data", peer.id, value);
-                if (!host && value.length() > SNAPSHOT) {
-                    if (latest != null) events.remove(latest);
-                    latest = event;
+            void receive(Peer peer, String value) throws IOException {
+                synchronized (this) {
+                    if (stopped || peers[peer.id] != peer) return;
+                    Event event = new Event("data", peer.id, value);
+                    if (!host && value.length() > SNAPSHOT) {
+                        if (latest != null) events.remove(latest);
+                        latest = event;
+                    }
+                    if (events.size() >= 126) throw new IOException();
+                    events.add(event);
                 }
-                if (events.size() >= 126) throw new IOException();
-                events.add(event);
+                notifyReady();
             }
 
             void lost(Peer peer) {
+                boolean notifyHost = false;
                 synchronized (this) {
                     if (stopped || peers[peer.id] != peer) return;
                     peers[peer.id] = null;
-                    if (host) events.add(new Event("left", peer.id, null));
+                    if (host) { events.add(new Event("left", peer.id, null)); notifyHost = true; }
                 }
+                if (notifyHost) notifyReady();
                 peer.stop();
                 if (!host) fail("Связь с ведущим потеряна.");
             }
@@ -992,6 +1083,7 @@ public final class PolarFrontierPC {
                     events.clear();
                     events.add(new Event("error", -1, message));
                 }
+                notifyReady();
                 shutdown();
             }
 
@@ -1023,6 +1115,11 @@ public final class PolarFrontierPC {
                 this.session = session;
                 this.socket = socket;
                 socket.setTcpNoDelay(true);
+                try { socket.setTrafficClass(0x10); } catch (Exception ignored) {}
+                try {
+                    socket.setSendBufferSize(48 * 1024);
+                    socket.setReceiveBufferSize(64 * 1024);
+                } catch (Exception ignored) {}
                 socket.setSoTimeout(session.relay == null ? 3000 : session.host ? 5000 : 20000);
                 InputStream in = socket.getInputStream();
                 OutputStream out = socket.getOutputStream();
@@ -1115,7 +1212,7 @@ public final class PolarFrontierPC {
                             count = 0;
                         }
                         // After an internet hiccup a few seconds of messages arrive at once.
-                        if (++count > (session.relay != null ? 400 : session.host ? 100 : 40)) throw new IOException();
+                        if (++count > (session.relay != null ? 400 : 180)) throw new IOException();
                         if (length == 0) continue;
                         byte[] bytes = new byte[length];
                         input.readFully(bytes);
