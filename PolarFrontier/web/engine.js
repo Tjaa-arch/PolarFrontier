@@ -822,8 +822,9 @@ class Match {
         [[202,647],[210,617],[192,690],[224,736]].forEach(([x,y],i)=>{
           const d=make('drone',x,y,i===3?3:4);
           const baseIdx=sp*(oreSeedVal>0||seedVal>0||mapSize>=3?4:fields.length);
-          // 4-я жила — газовый гейзер (требует газовую станцию), поэтому все стартовые дроны добывают кристаллы.
-          this.gather(d,(i%3)+baseIdx);
+          // Гейзер может стоять на любом из четырёх мест, а без станции газ не добыть: берём только кристаллы.
+          const crystals=[0,1,2,3].map(n=>n+baseIdx).filter(n=>ore[n]&&ore[n].type===0);
+          if(crystals.length)this.gather(d,crystals[i%crystals.length]);
         });
       }
     }
@@ -926,7 +927,7 @@ class Match {
   gasStationOn(nodeIdx){
     const o=ore[nodeIdx];
     if(!o||o.type!==1)return null;
-    return this.buildings.find(b=>b.kind==='gas'&&b.hp>0&&!b.illusion&&(b.gasNode===nodeIdx||dist(b,o)<22))||null;
+    return (this.buildings||[]).find(b=>b.kind==='gas'&&b.hp>0&&!b.illusion&&(b.gasNode===nodeIdx||dist(b,o)<22))||null;
   }
   canHarvestGas(team,nodeIdx){
     const st=this.gasStationOn(nodeIdx);

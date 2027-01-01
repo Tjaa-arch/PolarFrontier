@@ -65,16 +65,16 @@ const onlineUI=(()=>{
 
   const CSS=`
 #online{color-scheme:dark;position:fixed;inset:0;z-index:5;display:flex;justify-content:center;align-items:flex-start;overflow:auto;padding:max(10px,3vh) 10px;box-sizing:border-box;background:#020c1cdd;touch-action:pan-y;font:16px/1.4 Exo,sans-serif;color:#e8f8ff}
-#online>div{position:relative;width:min(640px,100%);box-sizing:border-box;margin:auto;padding:20px 24px;background:linear-gradient(#1c334c,#0a192b);border:1px solid #6889a0;border-radius:12px}
-#online h2{margin:0 48px 14px 0;font:22px Russo,sans-serif;color:#75eeff}
+#online>div{position:relative;width:min(640px,100%);box-sizing:border-box;margin:auto;padding:20px 24px;background:linear-gradient(var(--hi),var(--lo));border:3px solid var(--edge);box-shadow:0 0 0 3px #060b16,inset 0 0 0 2px #060b16;border-radius:10px}
+#online h2{margin:0 48px 14px 0;font:22px Russo,sans-serif;color:var(--accent)}
 #online h3{margin:0 0 8px;font:17px Russo,sans-serif}
-#online section{margin:0 0 12px;padding:14px;background:#071523aa;border:1px solid #395c78;border-radius:8px}
+#online section{margin:0 0 12px;padding:14px;background:#071523aa;border:1px solid var(--edge);border-radius:8px}
 #online .row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin-top:10px}
 #online .field{flex:1 1 150px;min-width:0}#online .wide{flex-basis:100%}
 #online label{display:block;margin-bottom:4px;font-size:14px;color:#9fbccd}
 #online input,#online textarea{width:100%;box-sizing:border-box;padding:10px 12px;font:16px Exo,sans-serif;color:#fff;background:#061220;border:1px solid #5888a2;border-radius:6px;user-select:text;-webkit-user-select:text;touch-action:auto}
 #online textarea{height:76px;resize:vertical;font:12px monospace}
-#online button{min-height:44px;padding:8px 16px;font:16px Exo,sans-serif;color:#fff;background:#17304a;border:1px solid #5888a2;border-radius:6px;cursor:pointer}
+#online button{min-height:44px;padding:8px 16px;font:16px Exo,sans-serif;color:#fff;background:var(--btn);border:2px solid var(--edge);border-radius:6px;cursor:pointer}
 #online button:hover{background:#21436a}#online button:disabled{opacity:.5;cursor:default}
 #online button.main{background:#0c5a70;border-color:#75eeff}#online button.main:hover{background:#11748f}
 #online button.on{border-color:#75eeff;color:#75eeff}
@@ -99,6 +99,9 @@ const onlineUI=(()=>{
         if(e.key!=='F11')e.stopPropagation();
       });
     }
+    // Те же цвета, что у рамок расы в ui.py.
+    const look=[['#1c334c','#0a192b','#678398','#17304a','#75eeff'],['#153059','#0b1a38','#b58139','#122647','#ffe890'],['#35223a','#1d1223','#a8653a','#2d1f33','#c5fa69']][uiRace()];
+    ['hi','lo','edge','btn','accent'].forEach((k,i)=>box.style.setProperty('--'+k,look[i]));
     document.body.append(box);
     home();
   }

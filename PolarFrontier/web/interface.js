@@ -1,8 +1,15 @@
 'use strict';
 let setup={};
 let hits=[],pressed='',plan='',mapBox, helpPage=0, helpBack='pause', repairPage=0, assaultPage=0, panelTx=null, quickSpec=null, lastSpecTap=null;
-const APP_VERSION='3.28';
+const APP_VERSION='3.29';
 const VERSION_LOG=[
+  {v:'3.29',d:'01.01.2027',items:[
+    'Интерфейс в стиле каждой расы: броня Союза, золото Люменов, хитин Хитаров',
+    'Новые детализированные кристаллы и иконка ресурса',
+    'Чем меньше осталось в залежи, тем меньше в ней кристаллов',
+    'Газ гейзеров живой: поднимается, клубится и тает',
+    'Исправлено падение игры при запуске нового боя'
+  ]},
   {v:'3.28',d:'01.01.2027',items:[
     'Увеличена иконка газа для визуального равенства с иконкой кристаллов'
   ]},
@@ -113,7 +120,6 @@ function drawVersionCard(l,t,h){
   const w=244;
   plate(l-3,t-3,w+6,h+6,'#050d1c','#30465c',16,2.2);
   plate(l,t,w,h,grad(t,h,'#182d44','#081526'),'#5d829d',14,1.3);
-  line(l+26,t,l+w-26,t,CYAN,2.5);
   label('ОБНОВЛЕНИЯ',l+w/2,t+24,16,CYAN,'center','Russo',w-24);
   const bodyTop=t+40, bodyH=Math.max(40,h-54);
   // Сначала раскладываем все версии и считаем общую высоту для прокрутки.
@@ -280,11 +286,87 @@ function hit(p){
 }
 function grad(y,h,...cols){
   const g=c.createLinearGradient(0,y,0,y+h);
-  cols.forEach((col,i)=>g.addColorStop(i/(cols.length-1),col));
+  const race=uiRace();
+  cols.forEach((col,i)=>g.addColorStop(i/(cols.length-1),uiTone(col,race)));
   return g;
 }
 function plate(x,y,w,h,bg,edge='#405974',cut=6,lw=1){
+  const race=uiRace();
+  if(cut>=14&&w>=200&&art['ui_frame'+race]){
+    if(lw>=2)return;           // Внешнюю подложку окна заменяет рамка расы.
+    platePath(x,y,w,h,uiTone(bg,race),null,4,lw);
+    uiFrame(x-10,y-10,w+20,h+20);
+    return;
+  }
+  platePath(x,y,w,h,uiTone(bg,race),uiTone(edge,race,true),cut,lw);
+}
+function platePath(x,y,w,h,bg,edge,cut,lw){
   poly([x+cut,y,x+w-cut,y,x+w,y+cut,x+w,y+h-cut,x+w-cut,y+h,x+cut,y+h,x,y+h-cut,x,y+cut],bg,edge,lw);
+}
+// ---- Оформление расы. Спрайты рисует art/ui.py ----
+function uiRace(){
+  const r=modal==='level'?setup.race:['lan','join','connecting','lobby'].includes(modal)?lan.choice:game?.s?.races?.[me];
+  return validRace(r)?r:0;
+}
+const UI_ACCENT=[CYAN,'#ffcb56','#a6de22'];
+// Тёмные синие тона меню переводятся в палитру расы. Цвета-сигналы (ресурсы, команды, ошибки) не меняются.
+const UI_TONES=[null,
+  {bg:['#060d1f','#0b1a38','#153059','#24508c'],edge:['#3d2b1c','#7a5428','#b58139','#f0c565']},
+  {bg:['#0f0913','#1d1223','#35223a','#573a52'],edge:['#35201d','#6b3b28','#a8653a','#eab06a']}];
+const uiToneCache=new Map();
+function uiTone(col,race,edge=false){
+  const set=UI_TONES[race];
+  if(!set||typeof col!=='string'||col[0]!=='#'||col.length<7)return col;
+  const key=race+(edge?'e':'b')+col;
+  let out=uiToneCache.get(key);
+  if(out)return out;
+  const v=[1,3,5].map(i=>parseInt(col.slice(i,i+2),16)),[r,g,b]=v;
+  out=col;
+  if(b>=g&&g>=r&&b-r<120&&b<200){
+    const ramp=set[edge?'edge':'bg'],t=Math.min(2.999,(r*.3+g*.55+b*.15)/(edge?60:42)),i=Math.floor(t),k=t-i;
+    out='#'+[1,3,5].map(n=>Math.round(parseInt(ramp[i].slice(n,n+2),16)*(1-k)+parseInt(ramp[i+1].slice(n,n+2),16)*k)
+      .toString(16).padStart(2,'0')).join('')+col.slice(7);
+  }
+  uiToneCache.set(key,out);
+  return out;
+}
+// Углы не искажаются. Кромка рамки повторяется целыми звеньями, фон кнопки растягивается.
+function nineSlice(img,sx,cell,cut,x,y,w,h,k,body){
+  const s=cut*ART_SCALE,m=cell*ART_SCALE-2*s,a=cut*k,iw=w-2*a,ih=h-2*a,far=s+m;
+  for(const [u,px] of [[0,x],[far,x+w-a]])for(const [v,py] of [[0,y],[far,y+h-a]])c.drawImage(img,sx+u,v,s,s,px,py,a,a);
+  const part=m/ART_SCALE*k,nx=body?1:Math.max(1,Math.round(iw/part)),ny=body?1:Math.max(1,Math.round(ih/part));
+  // Нахлёст в долю пикселя прячет щели между звеньями.
+  const o=.3,dx=iw/nx,dy=ih/ny;
+  if(iw>0)for(let i=0;i<nx;i++){
+    c.drawImage(img,sx+s,0,m,s,x+a+i*dx-o,y,dx+2*o,a);
+    c.drawImage(img,sx+s,far,m,s,x+a+i*dx-o,y+h-a,dx+2*o,a);
+  }
+  if(ih>0)for(let i=0;i<ny;i++){
+    c.drawImage(img,sx,s,s,m,x,y+a+i*dy-o,a,dy+2*o);
+    c.drawImage(img,sx+far,s,s,m,x+w-a,y+a+i*dy-o,a,dy+2*o);
+  }
+  if(body&&iw>0&&ih>0)c.drawImage(img,sx+s,s,m,m,x+a-o,y+a-o,iw+2*o,ih+2*o);
+}
+function uiFrame(x,y,w,h,k=1){
+  const img=art['ui_frame'+uiRace()];
+  if(img)nineSlice(img,0,120,36,x,y,w,h,Math.min(k,w/73,h/73),false);
+}
+const uiAccentSoft=()=>UI_ACCENT[uiRace()]+'88';
+const uiBars={};
+function uiBar(kind,y,h){
+  const race=uiRace(),img=art['ui_'+kind+race];
+  if(!img)return false;
+  let bar=uiBars[kind];
+  const wide=Math.ceil(sw*ART_SCALE);
+  if(!bar||bar.race!==race||bar.canvas.width!==wide){
+    const canvas=bar?.canvas||document.createElement('canvas');
+    canvas.width=wide;canvas.height=img.height;
+    const g=canvas.getContext('2d');
+    for(let px=0;px<wide;px+=img.width)g.drawImage(img,px,0);
+    bar=uiBars[kind]={canvas,race};
+  }
+  c.drawImage(bar.canvas,0,y,sw,h);
+  return true;
 }
 function stud(x,y){
   fill(x-2,y-2,4,5,'#405366');fill(x-2,y-2,4,4,'#060e1b');fill(x-1,y-1,2,2,'#294158');
@@ -300,12 +382,9 @@ function emblem(x,y,r=1){
 function gem(t,x,y,s=1){
   c.save();c.translate(x,y);c.scale(s,s);
   if(t===0){
-    poly([-11,3,-6,-6,0,-7,6,-12,11,-4,6,7,-4,11],'#0087d8','#3cfaff',1.2);
-    poly([-5,9,1,-6,6,-12,4,-3],'#ecffff');
-    poly([-5,9,4,-3,11,-4],'#00edfa');
-    poly([-5,9,-11,3,-6,-6,-4,-1],'#44e3ff');
-    poly([-6,-6,0,-7,-4,-1],WHITE);
-    poly([6,-12,11,-4,4,-3],'#72ffff');
+    const ih=31,iw=ih*art.crystal_icon.width/art.crystal_icon.height;
+    c.imageSmoothingQuality='high';
+    c.drawImage(art.crystal_icon,-iw/2,-ih/2,iw,ih);
   }else if(t===1){
     const img=art.gas_icon;
     if(img&&img.complete&&img.naturalWidth){
@@ -452,13 +531,10 @@ function btn(id,x,y,w,h,fn,tint='',small=false){
   else if(id==='home'||id==='army')zone(id,x-4,y-3,w+9,h+6,fn);
   else zone(id,x,y,w,h,fn);
   const active=pressed===id;
-  const edge=tint||'#516b85';
-  const bg=active?'#316080':tint===CYAN?grad(y,h,'#124964','#0b253b'):tint===RED?grad(y,h,'#612f36','#291c2b'):
-    tint===GOLD?grad(y,h,'#5a4318','#2a1f0d'):tint===LIME?grad(y,h,'#194f39','#0d271f'):grad(y,h,'#253b54','#122236','#101d31');
-  plate(x-1,y-1,w+2,h+3,'#020a14','#020810',small?4:7);
-  plate(x,y,w,h,bg,edge,small?4:6);
-  line(x+6,y+1,x+w-6,y+1,active?WHITE:'#92c3df4d');
-  if(active)plate(x+1,y+1,w-2,h-2,'#57dfff22',CYAN,5);
+  const sheet=art['ui_btn'+uiRace()],state=active?5:Math.max(0,['',CYAN,RED,GOLD,LIME].indexOf(tint));
+  nineSlice(sheet,state*36*ART_SCALE,36,12,x,y,w,h,Math.min(1,h/32,w/32),true);
+  // Остальные цвета (союз, газ, умения) остаются тонкой линией внутри общей рамки.
+  if(tint&&!state)platePath(x+3.5,y+3.5,w-7,h-7,null,tint,3,1);
 }
 function diffTierColor(lv){
   return ['#7be8ff','#70f7a4','#ffca65','#ff7165'][clamp(lv|0,0,3)];
@@ -485,12 +561,10 @@ function timer(seconds){
 function topBar(){
   const sl=safe.l,sr=safe.r,rt=sw-sr;
   zone('top',0,0,sw,52,null);
-  fill(0,0,sw,53,'#020912');
-  fill(0,0,sw,50,grad(0,50,'#1d3046','#101e31','#091423'));
-  line(0,49,sw,49,'#45617a',2);
-  line(0,46,sw,46,'#25394b');
-  poly([0,0,265+sl,0,245+sl,49,0,49],grad(0,50,'#273e55','#12233a'),'#47708b');
-  line(268+sl,0,248+sl,49,'#050d1c',3);line(274+sl,0,254+sl,49,'#40566c',1.5);
+  const race=uiRace();
+  uiBar('top',0,53);
+  poly([0,0,262+sl,0,245+sl,46,0,46],uiTone('#22384ecc',race));
+  line(262+sl,0,245+sl,47,uiTone('#050d1c',race),4);line(265+sl,0,248+sl,47,uiTone('#8298ad',race,true),1.6);
   const isCr=game.isCreativeOwner(me);
   emblem(32+sl,23,.93);
   label('ПОЛЯРНЫЙ РУБЕЖ',63+sl,15,17.5,WHITE,'left','Russo',178);
@@ -567,7 +641,7 @@ function topBar(){
   const compact=step<98;
   for(let i=0;i<3;i++){
     const mid=start+(i+.5)*step;
-    if(i)line(mid-step*.5,10,mid-step*.5,40,'#40526a',1);
+    if(i)line(mid-step*.5,9,mid-step*.5,38,uiTone('#5b7088',race,true),1);
     gem(i,mid-(i===2?(compact?27:31):(compact?22:25)),25,compact?.96:1.1);
     const value=i===2?supply.used+'/'+supply.cap:stock[i];
     label(String(value),mid+(i===2?(compact?-11:-12):(compact?-5:-5)),26,compact?18:20,i===2&&supply.used>=supply.cap?GOLD:WHITE,'left','Russo',step-(compact?36:43));
@@ -603,8 +677,8 @@ function topBar(){
 function miniMap(){
   const sl=safe.l,x=13+sl,y=sh-111,w=163,h=98;
   mapBox={x,y,w,h};
-  poly([0,sh-124,170+sl,sh-124,189+sl,sh-105,189+sl,sh,0,sh],grad(sh-124,124,'#344861','#122237','#0b192d'),'#698195',1.2);
-  line(4,sh-120,168+sl,sh-120,'#99c3d5');
+  poly([0,sh-124,170+sl,sh-124,189+sl,sh-105,189+sl,sh,0,sh],grad(sh-124,124,'#344861','#122237','#0b192d'),uiTone('#698195',uiRace(),true),1.2);
+  line(4,sh-120,168+sl,sh-120,uiAccentSoft());
   plate(x-4,y-4,w+8,h+8,'#050c15','#597891',4);
   c.save(); c.beginPath();c.rect(x,y,w,h); c.clip();
   if(terrainImage())c.drawImage(overview,x,y,w,h);
@@ -661,7 +735,7 @@ function miniMap(){
   c.strokeRect(x+pt.x/W*w,y+pt.y/H*h,w*sw/z/W,h*(sh-154)/z/H);
   c.restore();
   zone('map',sl,y-10,188,h+23,null);
-  for(const i of [0,1,2])fill(x+w-31+i*10,y-10,7,2,CYAN);
+  uiFrame(x-7,y-7,w+14,h+14,.5);
   if(game.alarm>0){c.strokeStyle=RED;c.lineWidth=2;c.strokeRect(x-1,y-1,w+2,h+2);}
 }
 function iconSprite(k,x,y,size,race=game.s.races[me]){
@@ -749,7 +823,7 @@ function infoPanel(group,x,y,w){
   glow(cx,cy,icon*.52,'#176d9b',.44);
   if(!multi)iconSprite(e.kind,cx,cy,icon-7,e.race);
   else glyph('army',cx,cy,CYAN,1.65);
-  brackets(cx,cy,icon*.5-2,icon*.5-2,'#64dfff',6,1.3);
+  brackets(cx,cy,icon*.5-2,icon*.5-2,UI_ACCENT[uiRace()],6,1.3);
   label(multi?'Отряд × '+group.length:game.name(e.kind,me,e.race),tx,y+19,20,WHITE,'left','Russo',tw);
   const hp=group.reduce((s,b)=>s+Math.ceil(b.hp),0), max=group.reduce((s,b)=>s+game.maxHP(b),0);
   const color=hp/max>.5?LIME:hp/max>.25?GOLD:RED;
@@ -946,10 +1020,10 @@ function bottomBar(){
   const group=view(),e=group[0];
   const iw=clamp(aw*.251,180,305), split=202+sl+iw;
   zone('bottom',0,y,sw,100,null);
-  fill(0,y-4,sw,104,'#040a11');fill(0,y,sw,100,grad(y,100,'#21344a','#101e31','#0e1b2b'));
-  fill(0,y,sw,3,'#405977');fill(0,y,sw,1,'#8ea8bc');fill(0,y+96,sw,4,'#070e1c');
+  const race=uiRace();
+  uiBar('low',y-5,108);
   for(const x of [split-3,rt-qw-12]){
-    line(x,y+3,x,sh-5,'#030a11',3);line(x+2,y+3,x+2,sh-5,'#374c61');
+    line(x,y+4,x,sh-5,uiTone('#030a11',race),3);line(x+2,y+4,x+2,sh-5,uiTone('#5b7088',race,true));
     stud(x,y+10);stud(x,y+88);
   }
   miniMap();
@@ -1097,8 +1171,6 @@ function titleMenu(){
     // Главная левая панель меню.
     plate(leftX-4,topY-4,mainW+8,mainH+8,'#040c18','#2a455e',20,3);
     plate(leftX,topY,mainW,mainH,grad(topY,mainH,'#162c44f2','#091728f5'),'#5e87a6',18,1.5);
-    line(leftX+36,topY,leftX+mainW-36,topY,CYAN,3);
-    line(leftX+80,topY+mainH,leftX+mainW-80,topY+mainH,'#355c78',2);
 
     // Шапка: пульсирующая эмблема + название + подзаголовок.
     const pulse=.5+.5*Math.sin(elapsed*2.4);
@@ -1198,7 +1270,6 @@ function modalView(){
   if(isPause)drawVersionCard(l+w+16,t,h);
   plate(l-4,t-4,w+8,h+8,'#050d1c','#30465c',20,3);
   plate(l,t,w,h,grad(t,h,'#1c334c','#0a192b'),'#6889a0',18,1.4);
-  line(x-76,t,x+76,t,CYAN,3);
   const title={pause:'Пауза',help:'Управление',level:'Новая игра',win:'Победа',lose:'Поражение'}[modal];
   const col=modal==='lose'?RED:CYAN;
   emblem(x,t+39,1.03);label(title.toUpperCase(),x,t+85,30,col,'center','Russo');
@@ -1628,7 +1699,6 @@ function dialogPanel(w,h,title){
   }
   plate(l-4,y-4,w+8,h+8,'#050d1c','#30465c',18,3);
   plate(l,y,w,h,grad(y,h,'#1c334c','#0a192b'),'#6889a0',16,1.4);
-  line(x-76,y,x+76,y,CYAN,3);
   label(title,x,y+32,23,WHITE,'center','Russo');
   return {x,y,l};
 }

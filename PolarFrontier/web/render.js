@@ -237,7 +237,8 @@ function makeGoldTeamSprite(img0,img1){
 }
 async function loadArt(){
   terrainImage();
-  const assets=['ice0','ice1','gas_icon'];
+  const assets=['ice0','ice0_1','ice0_2','ice0_3','ice0_4','ice1','geyser_gas','gas_icon','crystal_icon'];
+  for(let i=0;i<3;i++)assets.push('ui_btn'+i,'ui_frame'+i,'ui_top'+i,'ui_low'+i);
   for(const [race,{prefix}] of RACES.entries())for(const k of Object.keys(units)){
     if(race===0&&k==='escort')continue;
     for(let i=0;i<3;i++)assets.push(prefix+k+i);
@@ -308,10 +309,17 @@ function floorRing(e,col){
     for(const s of [-1,1])poly([e.x+s*(r+1),e.y,e.x+s*(r+6),e.y-3,e.x+s*(r+6),e.y+3],col);
   }
 }
+// Как в StarCraft: чем меньше осталось в залежи, тем меньше в друзе самих кристаллов.
+function oreStage(o,left){
+  const part=left/Math.max(1,game?.s?.oreCaps?.[o.type]||DEFAULT_ORE[o.type]);
+  return left<=0?4:part>.66?0:part>.33?1:part>.12?2:3;
+}
+const GEYSER_FRAMES=20;
 function drawOre(o){
   const x=o.x,y=o.y,isGas=Boolean(o.type),col=isGas?'#1cd564':'#00e5ff';
   const left=game?game.oreRemaining(o.i):DEFAULT_ORE[o.type];
-  const img=art['ice'+o.type];
+  const stage=isGas?0:oreStage(o,left);
+  const img=art[stage?'ice0_'+stage:'ice'+o.type];
   if(isGas){
     const st=game?.gasStationOn?.(o.i);
     if(st&&game.visible(st)){
@@ -324,11 +332,11 @@ function drawOre(o){
       return;
     }
   }
-  const dw=img.width/ART_SCALE, dh=img.height/ART_SCALE;
+  const dw=img.width/ART_SCALE, dh=img.height/ART_SCALE, top=isGas?y-dh*.68:y-27;
   if(left<=0){
-    c.save();c.globalAlpha=.24;
+    c.save();c.globalAlpha=isGas?.4:.55;
     oval(x+2,y+2,isGas?24:18,isGas?10:8,'#01101dbb');
-    c.drawImage(img,x-dw*.5,y-(isGas?dh*.68:25),dw,dh);
+    c.drawImage(img,x-dw*.5,top,dw,dh);
     c.restore();
     return;
   }
@@ -337,26 +345,17 @@ function drawOre(o){
   const camShift=(cam.x-x)*.042+(cam.y-y)*.054+cam.zoom*2.8;
   const shimmer=ql>0?.5+.5*Math.sin(camShift+o.i*1.9+elapsed*.9):0;
   glow(x,y-5,isGas?(ql>=2?48:39):(ql>=2?43:35),col,ql>=2?.24+.14*shimmer:.21+.06*shimmer);
-  c.drawImage(img,x-dw*.5,y-(isGas?dh*.68:25),dw,dh);
+  c.drawImage(img,x-dw*.5,top,dw,dh);
   if(isGas){
-    // Живые поднимающиеся клубы изумрудного газа из гейзера.
-    const puffs=ql>=2?4:ql>=1?3:2;
-    c.save();
-    for(let f=0;f<puffs;f++){
-      const ph=(elapsed*.55+f/puffs+o.i*.17)%1;
-      const px=x+Math.sin(ph*TAU+o.i*3+f*2)*5.5;
-      const py=y-12-ph*22;
-      const pr=2.6+ph*3.6;
-      c.globalAlpha=(1-ph)*(ql>=2?.58:.42);
-      oval(px,py,pr,pr*.82,'#36f282');
-      oval(px-pr*.22,py-pr*.22,pr*.45,pr*.38,'#a9ffc0');
-    }
-    c.restore();
-  }else if(ql>=1){
+    // Кадр выше камней: запас сверху нужен поднимающемуся газу.
+    const sheet=art.geyser_gas,fw=sheet.width/GEYSER_FRAMES,fh=sheet.height/ART_SCALE;
+    const frame=Math.floor(elapsed*13+o.i*7)%GEYSER_FRAMES;
+    c.drawImage(sheet,frame*fw,0,fw,sheet.height,x-dw*.5,top+dh-fh,dw,fh);
+  }else if(ql>=1&&stage<3){
     // WebGL faceted crystal iridescence driven directly by camera pan & zoom.
     shaders.draw(3,x,y-7,19,14,ql>=2?.52:.30);
     const palette=['#5ef6ff','#b59cff','#7effdf'];
-    const facets=ql>=2?5:3;
+    const facets=Math.max(1,(ql>=2?5:3)-stage);
     c.save();
     for(let f=0;f<facets;f++){
       const ang=o.i*2.17+f*1.31;
@@ -381,7 +380,7 @@ function drawOre(o){
   if(!isGas){
     const v=Math.pow(Math.max(0,Math.sin(3*elapsed+o.i*7+camShift*.65)),ql>=1?9:12);
     if(v>.02){
-      const px=x+Math.sin(o.i*13+camShift*.18)*11,py=y-13;
+      const px=x+Math.sin(o.i*13+camShift*.18)*11,py=y-(stage<2?13:stage<3?5:1);
       glow(px,py,ql>=2?12:9,col,v);
       fill(px-v*4.5,py,v*9,1,WHITE);fill(px,py-v*5.5,1,v*11,WHITE);
     }

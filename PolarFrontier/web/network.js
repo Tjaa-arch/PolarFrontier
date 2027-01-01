@@ -576,7 +576,6 @@ function networkMenu(cxOffset=0){
   }
   plate(l-4,t-4,w+8,h+8,'#050d1c','#30465c',20,3);
   plate(l,t,w,h,grad(t,h,'#1c334c','#0a192b'),'#6889a0',18,1.4);
-  line(x-76,t,x+76,t,CYAN,3);
   const text=(str,y,size=17,col=WHITE,face='Exo')=>label(str,x,t+y,size,col,'center',face,w-45);
   const button=(id,str,cx,y,width,height,fn,tint='')=>{
     const left=x+cx-width/2,top=t+y-height/2;
