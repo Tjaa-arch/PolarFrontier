@@ -286,6 +286,10 @@ const lan={
       if(unit.cooldown)unit.cooldown=r1(unit.cooldown);else delete unit.cooldown;
       if(unit.prod)unit.prod=r1(unit.prod);else delete unit.prod;
       if(unit.mining)unit.mining=r1(unit.mining);else delete unit.mining;
+      if(unit.heat)unit.heat=r1(unit.heat);
+      if(unit.line&&!unit.line.length)delete unit.line;
+      if(unit.guest===0)delete unit.guest;
+      delete unit.fleeUntil;
       if(unit.build)unit.build=r1(unit.build);else delete unit.build;
       if(!unit.queue||!unit.queue.length)delete unit.queue;
       if(unit.order==='idle')delete unit.order;
@@ -299,7 +303,7 @@ const lan={
       return unit;
     });
     const seq=++this.sequence;
-    const {guardSeed,botsBrain,...publicState}=game.s;
+    const {guardSeed,diceSeed,botsBrain,...publicState}=game.s;
     // Omit undetected cloaked and buried units entirely from each active opponent's packets.
     for(let t=1;t<this.slots.length;t++){
       const peerId=this.slots[t];
@@ -355,7 +359,7 @@ const lan={
       this.syncSpan=clamp(this.syncSpan*.7+dtSnap*.3,.04,.18);
       for(const b of s.bodies){
         const old=game.get(b.id);
-        if(old&&!isBuilding(b)&&dist(b,old)<95){
+        if(old&&!isBuilding(b)&&!b.inside&&!old.inside&&dist(b,old)<95){
           const prevTX=old.endX!==undefined?old.endX:old.x;
           const prevTY=old.endY!==undefined?old.endY:old.y;
           b.endX=b.x;b.endY=b.y;
@@ -373,6 +377,7 @@ const lan={
       game.s=s;
       syncBasePos(s.spawns);
       game.byId=new Map(game.all.map(e=>[e.id,e]));
+      game.cells=null;
       game.buildings=game.all.filter(isBuilding);
       if(oldBuildings.length!==game.buildings.length||game.buildings.some((b,i)=>oldBuildings[i].id!==b.id)){
         game.nav=new Navigation(game.buildings);

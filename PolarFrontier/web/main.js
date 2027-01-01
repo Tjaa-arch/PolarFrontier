@@ -206,7 +206,7 @@ function entityAt(at,isTouch=false){
   let candidate=null,best=Infinity;
   const minScreen=isTouch?13:9;
   for(const b of game.all){
-    if(!game.visible(b))continue;
+    if(b.inside||!game.visible(b))continue;
     const a=stats(b.kind,b.race);
     let centerY,rx,ry;
     if(a.building){
@@ -234,7 +234,7 @@ function aimEntityAt(at,ok,isTouch=false){
   let candidate=null,best=Infinity;
   const aimScreen=isTouch?24:17;
   for(const b of game.all){
-    if(!game.visible(b)||!ok(b))continue;
+    if(b.inside||!game.visible(b)||!ok(b))continue;
     const a=stats(b.kind,b.race);
     const height=a.building?sprite(b.kind,b.team,b.race).height/ART_SCALE:0;
     const hover=a.air?(b.kind==='cruiser'?17:12):0;
@@ -621,7 +621,7 @@ function up(ev){
   if(!modal&&(!old.button||!['pause','mission','lan','setup','creative'].includes(old.button.id)))game.s.engaged=true;
   if(marquee){
     const {x,y,x2,y2}=marquee;marquee=null;
-    const inBox=e=>{const v=screenPos(e);return e.team===me&&(v.x-x)*(v.x-x2)<=0&&(v.y-y)*(v.y-y2)<=0;};
+    const inBox=e=>{const v=screenPos(e);return e.team===me&&!e.inside&&(v.x-x)*(v.x-x2)<=0&&(v.y-y)*(v.y-y2)<=0;};
     let list=game.all.filter(e=>isArmy(e)&&inBox(e));
     if(!list.length)list=game.all.filter(e=>e.kind==='drone'&&!e.illusion&&inBox(e));
     if(list.length){select(list);audio.play('ok');}

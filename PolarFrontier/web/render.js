@@ -601,7 +601,7 @@ function drawEntity(e){
   const isSel=selected.includes(e.id), col=ally?CYAN:PAINT[e.team];
   const hover=a.air?(k==='cruiser'?17:12)+1.5*Math.sin(elapsed*3+e.id):k==='drone'?2+Math.sin(elapsed*4+e.id):0;
   const sy=y-hover;
-  if(e.mine>=0&&e.mining>0){
+  if(e.mine>=0&&e.mining>0&&!e.inside){
     const m=ore[e.mine], p=m.type?'#3dff8a':CYAN, mx=m.x+3*Math.sin(elapsed*8),my=m.y-6;
     line(x,sy,mx,my,p+'55',3);line(x,sy,mx,my,p,1);glow(mx,my,6+2*Math.cos(34*elapsed),p);
     for(let i=0;i<3;i++){
@@ -739,6 +739,15 @@ function drawEntity(e){
       const activeGas=Number.isInteger(e.gasNode)?game.oreRemaining(e.gasNode)>0:true;
       const gp=.5+.5*Math.sin(elapsed*2.6+e.id);
       glow(x,y-22,activeGas?24:12,'#1cd564',activeGas?.26+.14*gp:.10);
+      if(ally||spectating()){
+        // Место внутри и очередь снаружи: закрашенный ромб — дрон на работе, контурные — ждут.
+        const wait=(e.line||[]).length,n=1+Math.min(4,wait),px=x-(n-1)*5,py=y+36;
+        for(let i=0;i<n;i++){
+          const qx=px+i*10,on=i===0&&e.guest;
+          poly([qx,py-4,qx+4,py,qx,py+4,qx-4,py],i===0?on?'#55fb8b':'#0b2a1c':'#2a2410',i===0?'#55fb8b':GOLD,1);
+        }
+        if(e.guest)glow(x,y-14,15,'#55fb8b',.35+.3*Math.sin(elapsed*9));
+      }
       if(activeGas&&shaders.level>=1){
         c.save();
         for(let i=0;i<3;i++){
@@ -777,6 +786,12 @@ function drawEntity(e){
       fill(bx-1,strip,width+2,3,'#0b0f27');fill(bx,strip,width*e.energy/100,2,'#e79aff');
     }
   }
+  if(ally&&k==='hq'&&e.heat>=1){
+    const hy=by+7,col=heatColor(e.heat);
+    fill(x-25,hy,50,5,'#1a0808ee');fill(x-24,hy+1,48*clamp(e.heat/HEAT.limit,0,1),3,col);
+    fill(x+27,hy-3,25,11,'#1a0808dd');label(Math.round(e.heat)+'%',x+39.5,hy+3,9,col,'center','Russo');
+    if(e.heat>=35)glow(x,sy-18,40,'#ff4a22',(e.heat-20)/260*(1+.35*Math.sin(elapsed*6)));
+  }
   if(isAlly&&!e.parent){
     poly([bx-5,by+1.5,bx-2,by-1.8,bx+1,by+1.5,bx-2,by+4.8],LIME,'#042014',.8);
   }
@@ -809,6 +824,25 @@ function drawEntity(e){
     line(x,yy-3,x,yy+1,'#471117',1.6);fill(x-.8,yy+2.1,1.6,1.6,'#471117');
   }
   if(isSel&&a.building)brackets(x,sy-h*.18,r+6,h*.52+2,col,8);
+}
+// Чем горячее свои штабы, тем сильнее краснеют края экрана.
+let heatMask=null;
+function heatVignette(){
+  const heat=game.heatOf(me);
+  if(heat<3||spectating())return;
+  if(!heatMask){
+    heatMask=document.createElement('canvas');heatMask.width=160;heatMask.height=90;
+    const g=heatMask.getContext('2d');
+    g.setTransform(160/90,0,0,1,0,0);
+    const shade=g.createRadialGradient(45,45,14,45,45,62);
+    shade.addColorStop(0,'rgba(255,40,20,0)');shade.addColorStop(.5,'rgba(255,36,18,.22)');shade.addColorStop(1,'rgba(214,10,6,.95)');
+    g.fillStyle=shade;g.fillRect(0,0,90,90);
+  }
+  const k=clamp(heat/HEAT.limit,0,1);
+  c.save();
+  c.globalAlpha=Math.pow(k,1.25)*.8*(k>.7?.9+.1*Math.sin(elapsed*7):1);
+  c.imageSmoothingEnabled=true;c.drawImage(heatMask,0,0,sw,sh);
+  c.restore();
 }
 // Reuse one feathered vision mask for each range. A full swarm can add
 // dozens of moving sight sources, all with the same small radius.
@@ -1041,6 +1075,17 @@ function fx(f){
     for(const [color,width] of [['#0077fa8a',17],['#32eaff',8],[WHITE,4]])line(f.sx,f.sy-17,x,ty,color,width*p);
     glow(x,ty,68,CYAN,p);glow(f.sx,f.sy-17,42,WHITE,p);
     oval(x,ty,12+v*35,9+v*21,null,WHITE,2*p);
+  }else if(f.type==='overheat'){
+    if(game.allied(f.team,me)||spectating()){
+      const k=Math.min(1,v*2.2);
+      for(let i=0;i<2;i++)oval(x,y-8,(26+i*16)+46*k,((26+i*16)+46*k)*YS,i?null:'#ff3b1f22','#ff6a3d',2.4*p);
+      glow(x,y-20,70,'#ff4a22',p*.8);
+      for(let i=0;i<9;i++){const a=i*TAU/9+f.x;oval(x+Math.cos(a)*(14+36*v),y-20-54*v*(.6+i%3*.25)+Math.sin(a)*8,4+9*v,3+7*v,'rgba(70,40,36,'+(.5*p).toFixed(2)+')');}
+      label('ПЕРЕГРЕВ −'+f.amount,x,y-92-20*v,15,'#ffb199','center','Russo');
+    }
+  }else if(f.type==='resist'){
+    // Снаряд увяз в броне: сколько урона срезала разница уровней.
+    label('−'+f.amount+'%',x+(f.r||10)+6,y-16-14*v,9.5,'#b9cbd8','left','Russo');
   }else if(f.type==='roar'){
     for(let i=0;i<3;i++){
       const r=18+175*v-i*26;
@@ -1314,7 +1359,7 @@ function paintWorld(){
   for(const o of ore)if(inView(o))drawOre(o);
   for(const b of game.s.bonuses)if(b.readyAt<=game.s.time&&inView(b))drawBonus(b);
   if(!spectating()&&!playerNoFog())fogLayer();
-  const bodies=game.all.filter(e=>inView(e)&&game.visible(e)).sort((a,b)=>(units[a.kind].air?1000:0)+a.y-(units[b.kind].air?1000:0)-b.y);
+  const bodies=game.all.filter(e=>inView(e)&&!e.inside&&game.visible(e)).sort((a,b)=>(units[a.kind].air?1000:0)+a.y-(units[b.kind].air?1000:0)-b.y);
   for(const e of game.all)if(e.team===me&&(e.radar||e.senseUntil>game.s.time)){
     const r=game.detection(e);if(r)scanZone(e,r);
   }
@@ -1476,6 +1521,7 @@ function paintWorld(){
     const y=((i*271.51+elapsed*(4+n*4)-cam.y*.65)%sh+sh)%sh;
     line(x,y,x+n*.59,y+n*.38,'rgba(219,246,255,'+(.11+n*.07)+')',n*.35);
   }
+  heatVignette();
   if(marquee){
     const x=marquee.x,y=marquee.y,w=marquee.x2-x,h=marquee.y2-y;
     fill(x,y,w,h,'#41ecff22'); c.lineWidth=1.5;c.strokeStyle=CYAN;c.strokeRect(x,y,w,h);

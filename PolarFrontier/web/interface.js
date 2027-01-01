@@ -1,8 +1,19 @@
 'use strict';
 let setup={};
 let hits=[],pressed='',plan='',mapBox, helpPage=0, helpBack='pause', repairPage=0, assaultPage=0, panelTx=null, quickSpec=null, lastSpecTap=null;
-const APP_VERSION='3.29';
+const APP_VERSION='3.30';
 const VERSION_LOG=[
+  {v:'3.30',d:'02.01.2027',items:[
+    'Случайные базы: до ближайшего врага всем одинаково далеко',
+    '«Нова» открывается в лаборатории: 3 ступени — до 3 орудий',
+    'Перегрев штабов от залпов «Новы» и улучшение «Охлаждение»',
+    'Урон с разбросом: 10 → от 6 до 16',
+    'Броня выше уровня урона врага: −30% за каждый уровень',
+    'На газовой станции работает один дрон, остальные ждут очереди',
+    'Доход в секунду и панель прогресса справа сверху',
+    'Юниты больше не слипаются и не кружат',
+    'Боты используют всё новое и не срывают стройки'
+  ]},
   {v:'3.29',d:'01.01.2027',items:[
     'Интерфейс в стиле каждой расы: броня Союза, золото Люменов, хитин Хитаров',
     'Новые детализированные кристаллы и иконка ресурса',
@@ -558,6 +569,76 @@ function timer(seconds){
   const n=Math.floor(seconds);
   return String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
 }
+// Доход в секунду: среднее за последние шесть секунд, чтобы число не мигало от каждого дрона.
+const incomeLog=[];
+let incomeGame=null;
+function incomeRate(){
+  const sum=game.s.gained?.[me];
+  if(!sum)return [0,0];
+  const t=game.s.time,last=incomeLog[incomeLog.length-1];
+  if(incomeGame!==game||last&&last.t>t){incomeLog.length=0;incomeGame=game;}
+  if(!incomeLog.length||t-incomeLog[incomeLog.length-1].t>=.2)incomeLog.push({t,v:sum.slice()});
+  while(incomeLog.length>2&&incomeLog[1].t<=t-6)incomeLog.shift();
+  const from=incomeLog[0],span=Math.max(1,t-from.t);
+  return sum.map((v,i)=>(v-from.v[i])/span);
+}
+const rateText=v=>'+'+(v<.05?'0':v<10?v.toFixed(1).replace('.',','):Math.round(v));
+// Всё, что сейчас изучается, выпускается и строится у игрока.
+function progressRows(){
+  const study=[],make=[],build=[];
+  for(const b of game.buildings){
+    if(b.team!==me||b.hp<=0||b.illusion)continue;
+    if(b.build){build.push({b,icon:b.kind,name:game.name(b.kind,me,b.race),part:1-b.build/units[b.kind].time,left:b.build,tone:GOLD});continue;}
+    if(b.study){
+      const key=b.study.key,total=b.study.total||game.researchInfo(me,key).time||1;
+      const name=key==='guard'?GUARD.names[b.race]:key==='cooling'?COOLING.name:b.study.name||researchTypes[key]||'Исследование';
+      study.push({b,icon:b.kind,name,part:1-b.study.remaining/total,left:b.study.remaining,tone:CYAN});
+    }
+    if(b.queue.length){
+      const k=b.queue[0],time=stats(k,b.race).time;
+      make.push({b,icon:k,name:game.name(k,me,b.race),part:b.prod/time,left:time-b.prod,tone:LIME,more:b.queue.length-1});
+    }
+  }
+  return [...study,...make,...build];
+}
+function progressPanel(){
+  if(spectating()||modal||['build','hangar','tech','lab','repairList','assaultList'].includes(mode))return;
+  const rows=progressRows();
+  if(!rows.length)return;
+  const w=178,h=27,x=sw-safe.r-w-6,y0=lan.playing?88:58;
+  const room=Math.max(1,Math.floor((sh-162-y0)/(h+3))),shown=rows.length>room?rows.slice(0,Math.max(1,room-1)):rows;
+  shown.forEach((r,i)=>{
+    const y=y0+i*(h+3);
+    plate(x,y,w,h,'#0a1a2de6','#4a6780',5,1);
+    fill(x+4,y+h-5,w-8,2.5,'#050d17');fill(x+4,y+h-5,(w-8)*clamp(r.part,0,1),2.5,r.tone);
+    iconSprite(r.icon,x+16,y+11.5,units[r.icon].building?20:19,r.b.race);
+    label(r.name,x+30,y+12,12.5,WHITE,'left','Exo',w-(r.more?96:72));
+    if(r.more)label('+'+r.more,x+w-45,y+12,11,r.tone,'right','Russo',20);
+    label(Math.max(0,Math.ceil(r.left))+' с',x+w-7,y+12,12.5,r.tone,'right','Russo',36);
+    zone('progress'+i,x,y,w,h+2,()=>{select([r.b]);centerOn(r.b);});
+  });
+  if(shown.length<rows.length){
+    const y=y0+shown.length*(h+3);
+    plate(x+w-74,y,74,20,'#0a1a2de6','#4a6780',5,1);label('ещё '+(rows.length-shown.length),x+w-37,y+10.5,12,DIM,'center','Exo',66);
+  }
+}
+const heatColor=v=>v>=70?RED:v>=35?GOLD:'#ffe08a';
+// Мышь над своим штабом показывает точный перегрев и чем грозит следующий залп.
+function heatTip(){
+  if(modal||spectating()||!mousePos.inside||drag||mousePos.y<54||mousePos.y>sh-104||hit(mousePos))return;
+  const b=entityAt(worldPos(mousePos));
+  if(!b||b.kind!=='hq'||b.team!==me||b.build||b.illusion)return;
+  const heat=b.heat||0,rate=b.cooling?HEAT.cooled:HEAT.cool,next=heat+HEAT.shot,over=next>HEAT.limit+1e-7;
+  const lines=[
+    ['Перегрев '+heat.toFixed(1).replace('.',',')+'%',heat?heatColor(heat):LIME,15],
+    [heat?'Остынет полностью через '+Math.ceil(heat/rate)+' с':'Штаб холодный',WHITE,12.5],
+    ['Охлаждение: '+(b.cooling?'установлено (×3)':b.study?.key==='cooling'?'ставится · '+Math.ceil(b.study.remaining)+' с':'нет'),b.cooling?LIME:DIM,12.5]
+  ];
+  if(game.novaCount(me))lines.push([over?'Залп сейчас: −'+Math.round(NOVA_DAMAGE*HEAT.burn*game.reduction(b))+' ОЗ штабу':'Залп сейчас: станет '+Math.round(next)+'%, без урона',over?RED:LIME,12.5]);
+  const w=226,h=14+lines.length*18,x=clamp(mousePos.x+16,safe.l+6,sw-safe.r-w-6),y=clamp(mousePos.y+14,58,sh-108-h);
+  plate(x,y,w,h,'#07131ff2',heat?heatColor(heat):'#5889a8',6,1.3);
+  lines.forEach(([txt,col,size],i)=>label(txt,x+12,y+17+i*18,size,col,'left',i?'Exo':'Russo',w-22));
+}
 function topBar(){
   const sl=safe.l,sr=safe.r,rt=sw-sr;
   zone('top',0,0,sw,52,null);
@@ -638,13 +719,18 @@ function topBar(){
   const showLan=bridge&&(!isCr||showBoth);
   const supply=game.supply(me), stock=game.s.stock[me];
   const left=266+sl, right=rt-(showBoth?348:(showLan||isCr)?277:210), step=Math.min(126,(right-left)/3), start=(right+left-3*step)/2;
-  const compact=step<98;
+  const compact=step<98,rates=incomeRate();
   for(let i=0;i<3;i++){
     const mid=start+(i+.5)*step;
     if(i)line(mid-step*.5,9,mid-step*.5,38,uiTone('#5b7088',race,true),1);
     gem(i,mid-(i===2?(compact?27:31):(compact?22:25)),25,compact?.96:1.1);
     const value=i===2?supply.used+'/'+supply.cap:stock[i];
-    label(String(value),mid+(i===2?(compact?-11:-12):(compact?-5:-5)),26,compact?18:20,i===2&&supply.used>=supply.cap?GOLD:WHITE,'left','Russo',step-(compact?36:43));
+    const tx=mid+(i===2?(compact?-11:-12):-5),size=compact?18:20,room=step-(compact?36:43);
+    label(String(value),tx,26,size,i===2&&supply.used>=supply.cap?GOLD:WHITE,'left','Russo',i<2?room-20:room);
+    if(i<2&&!spectating()){
+      const wide=Math.min(room-20,c.measureText(String(value)).width),v=rates[i];
+      label(rateText(v),tx+wide+4,19,11,v>=.05?i?'#55fb8b':'#7df3ff':DIM,'left','Russo',30);
+    }
     zone('res'+i,mid-step*.5,0,step,50,()=>isCr&&i<2?openCreative(0):toast(['Кристаллы нужны для постройки зданий и техники','Газ нужен для тяжёлой техники и технологий. Постройте станцию на гейзере','Реактор добавляет 8 мест для техники'][i]));
   }
   glyph('time',rt-201,25,DIM,.88);label(timer(game.s.time),rt-185,25,16,DIM,'left','Russo');
@@ -754,13 +840,17 @@ function typeStatus(e){
   if(e.kind==='hq')return e.rally?ore[e.rally.node]?MINE_NAMES[ore[e.rally.node].type]:'Сбор назначен':'Командный центр';
   if(e.kind==='nova')return e.cooldown>0?'Заряд · '+Math.ceil(e.cooldown)+' с':'Готова к удару';
   if(e.kind==='relay')return '+8 к лимиту';
-  if(e.kind==='gas')return 'Запас газа · '+(Number.isInteger(e.gasNode)?game.oreRemaining(e.gasNode):0);
+  if(e.kind==='gas'){
+    const wait=(e.line||[]).length;
+    return 'Газ '+(Number.isInteger(e.gasNode)?game.oreRemaining(e.gasNode):0)+' · '+(e.guest?'дрон внутри':'свободна')+(wait?', ждут '+wait:'');
+  }
   if(e.kind==='tower')return 'Автооборона';
   if(e.kind==='lab')return e.study?'Изучение · '+Math.ceil(e.study.remaining)+' с':'Умения · '+labName(e.race);
   if(e.kind==='factory')return e.rally?'Сбор назначен':'Производство';
   if(e.constructing)return 'Строит здание';
   if(e.order==='patrol')return 'Патруль';
-  if(e.order==='gather')return MINE_NAMES[ore[e.mine].type];
+  if(e.inside)return 'Добывает газ в станции';
+  if(e.order==='gather')return game.gasWaiting(e)?'Ждёт очереди у станции':MINE_NAMES[ore[e.mine].type];
   if(e.target)return 'Огонь по цели';
   if(e.order==='hold')return 'Оборона';
   if(e.goal)return 'В пути';
@@ -789,7 +879,8 @@ function specialStatus(e){
   if(e.infection)return 'Заражение · '+left(e.infection.at);
   if(e.jammedUntil>game.s.time)return 'Помехи · '+left(e.jammedUntil);
   if(e.capturedNova)return 'Контрудар готов';
-  if(e.study)return (e.study.key==='guard'?GUARD.names[e.race]:researchTypes[e.study.key])+' · '+Math.ceil(e.study.remaining)+' с';
+  if(e.kind==='hq'&&e.heat>=1&&!e.study)return 'Перегрев · '+Math.round(e.heat)+'%';
+  if(e.study)return (e.study.key==='guard'?GUARD.names[e.race]:e.study.key==='cooling'?COOLING.name:e.study.name||researchTypes[e.study.key])+' · '+Math.ceil(e.study.remaining)+' с';
   if(e.guard)return ['Ловушка · 20%','Энергощит · '+Math.floor(e.guardEnergy||0)+'%','Отражение · 30%'][e.race];
   if(e.order==='guard'&&e.guardId){
     const vip=game.get(e.guardId);
@@ -835,8 +926,8 @@ function infoPanel(group,x,y,w){
   const detail=multi?'':specialStatus(e);
   if(detail){
     label(detail,tx,y+75,14,e.illusion?'#edbaff':CYAN,'left','Exo',tw);
-    const fraction=e.guardEnergy!==undefined?e.guardEnergy/100:e.energy===undefined?maxShield?(e.shield||0)/maxShield:0:e.energy/100;
-    if(fraction)fill(tx,y+85,tw*fraction,3,e.energy===undefined?CYAN:'#df88ff');
+    const fraction=e.heat>=1&&!e.study?e.heat/100:e.guardEnergy!==undefined?e.guardEnergy/100:e.energy===undefined?maxShield?(e.shield||0)/maxShield:0:e.energy/100;
+    if(fraction)fill(tx,y+85,tw*fraction,3,e.heat>=1&&!e.study?heatColor(e.heat):e.energy===undefined?CYAN:'#df88ff');
   }else if(spies.length===group.length){
     const power=Math.min(...spies.map(q=>q.energy));
     label((spies.every(q=>q.cloaked)?'Скрыт · ':'Энергия · ')+Math.floor(power)+'%',tx,y+75,14,'#ebb3ff','left','Exo',tw);
@@ -1058,7 +1149,7 @@ function bottomBar(){
       mode==='field'?'Коснитесь союзника или точки на карте':
       mode==='repair'?'Коснитесь повреждённого своего/союзного юнита или здания':
       mode==='skill'?skills[plan].desc+' · вне круга подойдёт сам':
-      mode==='strike'?'Коснитесь видимого здания врага':mode==='place'?
+      mode==='strike'?e?.kind==='nova'&&game.willOverheat(me)?'Осторожно: перегрев! Неостывшие штабы потеряют до '+NOVA_DAMAGE*HEAT.burn+' ОЗ':'Коснитесь видимого здания врага':mode==='place'?
       'Дрон подъедет к месту и начнёт строительство':
       mode==='rally'&&e.kind==='hq'?'Выберите залежь или точку на земле':mode?'Коснитесь точки на карте':
       e?.illusion?'Ложная цель':e?'До готовности '+Math.ceil(e.build)+' с':'Выберите здание или технику';
@@ -1106,10 +1197,10 @@ function bottomBar(){
   }
   if(group.length===1&&!mode&&!e.illusion&&['wing','scout','tank','cruiser'].includes(e.kind)){
     const a=stats(e.kind,e.race),left=194+sl,width=Math.min(split-left-4,282),bar=y-30;
-    const power=Math.round(game.attackPower(e)*10)/10;
+    const power=game.damageRange(e).join('–');
     plate(left,bar,width,27,'#061225ec','#52748e',5);
     glyph('target',left+16,bar+13,GOLD,.59);
-    label(String(power),left+32,bar+14,14,WHITE,'left','Exo',width*.19);
+    label(power,left+30,bar+14,13.5,WHITE,'left','Exo',width*.25);
     glyph('time',left+width*.4,bar+13,CYAN,.71);
     label(String(a.reload).replace('.',',')+' с',left+width*.4+14,bar+14,14,WHITE,'left','Exo',width*.26);
     gem(2,left+width-45,bar+14,.58);
@@ -1287,7 +1378,7 @@ function modalView(){
         ['Рамка','Удерживайте палец на карте и обведите отряд.'],
         ['Мини-карта','Касание переместит камеру. «Штаб» вернёт на базу.']
       ],[
-        ['Дроны','Добывают кристаллы. Для газа постройте станцию на гейзере.'],
+        ['Дроны','Добывают кристаллы. В газовую станцию входит по одному.'],
         ['Штаб','Сбор задаёт точку или залежь для новых дронов.'],
         ['Реактор','Каждый реактор даёт 8 мест для техники. Лимит 64.'],
         ['Турель','Автоматически стреляет по врагам поблизости.'],
@@ -1305,7 +1396,7 @@ function modalView(){
         ['','Маскировка до 25 с. Прицельная атака снимает её.'],
         ['Энергия','Восстанавливается, когда маскировка выключена.'],
         ['Броня','Щиты заряжаются через 5 с после последнего удара.'],
-        ['Нова','Нажмите «Нанести удар» и укажите видимое здание.'],
+        ['Нова','Сначала изучите её в лаборатории. Затем укажите здание врага.'],
         ['','В центре урон выше. Выведите своих за красный круг.']
       ],[
         ['Ангар','На заводе выберите «Ангар» для заказа особых войск.'],
@@ -1322,9 +1413,9 @@ function modalView(){
         ['Технологии','Захватите дрона и выберите на его панели «Штаб».'],
         ['','Даже после гипноза новая база останется у вас.']
       ],[
-        ['Наука','В штабе улучшайте броню зданий, броню и урон'],
-        ['','наземных сил и авиации. Для каждой ветки 3 уровня.'],
-        ['Нова','Зданию наносит 900 урона до вычета брони.'],
+        ['Наука','Урон выстрела плавает: 10 → от 6 до 16. Броня выше уровня'],
+        ['','оружия врага срезает 30% урона за каждый уровень разницы.'],
+        ['Перегрев','Два залпа «Новы» подряд бьют по своим штабам: −180 ОЗ.'],
         ['','Юнитам вблизи до 320. На краю взрыва урон нулевой.'],
         ['Бонусы','Отправьте бойца к значку. Новый бонус сменит старый.'],
         ['','Урон ×2, здоровье ×2, регенерация или один удар ×8.']
@@ -1661,12 +1752,13 @@ function draw(){
   hits=[];
   paintWorld();topBar();bottomBar();
   if(!['build','hangar','tech','lab','repairList','assaultList'].includes(mode)&&!modal)specialistBar();
+  progressPanel();
   minePopup();
   tacticsPopup();
   if(mode==='build'&&!modal)withPanelScale(676,478,buildMenu);
   if(mode==='hangar'&&!modal)withPanelScale(718,406,hangarMenu);
-  if(mode==='tech'&&!modal)withPanelScale(718,482,techMenu);
-  if(mode==='lab'&&!modal)withPanelScale(718,482,labMenu);
+  if(mode==='tech'&&!modal)withPanelScale(718,546,techMenu);
+  if(mode==='lab'&&!modal)withPanelScale(718,560,labMenu);
   if(mode==='repairList'&&!modal)withPanelScale(708,454,repairMenu);
   if(mode==='assaultList'&&!modal)withPanelScale(708,454,assaultMenu);
   if(lan.playing&&game.s.paused&&!modal){
@@ -1682,6 +1774,7 @@ function draw(){
     plate(cx-w/2,60,w,35,'#071121ec',banner.color,7);
     label(banner.text,cx,77,16,banner.color,'center','Exo',w-14);
   }
+  heatTip();
   if(modal)modalView();
 }
 
@@ -2248,6 +2341,7 @@ function buildMenu(){
     ['tower','Оборона базы'],['lab','Открывает умения расы'],
     ['nova','Удар 900/320 · запуск 150/50']
   ];
+  const novaTier=game.novaTier(me),novaLock=game.isCreativeOwner(me)&&game.s.creative.freeBuild?'':game.novaLock(me);
   choices.forEach(([kind,detail],i)=>{
     const a=units[kind],left=l+18+i%2*322,top=y+62+Math.floor(i/2)*99;
     const width=310;
@@ -2255,7 +2349,13 @@ function buildMenu(){
     btn('act-'+kind,left,top,width,90,()=>startAction(builder,kind),tone);
     iconSprite(kind,left+47,top+45,kind==='hq'?74:64,builder.race);
     label(game.name(kind,me,builder.race),left+94,top+21,17.5,tone||WHITE,'left','Russo',206);
-    label(detail,left+94,top+45,14.5,DIM,'left','Exo',206);
+    if(kind==='nova'&&novaLock){
+      // Замок: сразу видно, что нужно изучить.
+      label(novaTier?'Построено '+game.novaCount(me)+' из '+novaTier:'Орудие не изучено',left+94,top+45,14.5,DIM,'left','Exo',206);
+      label(novaTier<NOVA_TIERS.length?'🔒 '+labName(builder.race)+' · «'+NOVA_TIERS[novaTier].name+'»':'Это предел',left+94,top+69,14,GOLD,'left','Exo',210);
+      return;
+    }
+    label(kind==='nova'?'Можно ещё '+(novaTier?novaTier-game.novaCount(me):1)+' · запуск 150/50':detail,left+94,top+45,14.5,DIM,'left','Exo',206);
     showCost(a.cost,left+138,top+69,100);
     glyph('time',left+222,top+69,DIM,.75);
     label(a.time+' с',left+238,top+69,15,DIM);
@@ -2265,10 +2365,33 @@ function labMenu(){
   const e=view()[0];
   if(!e||e.kind!=='lab'){clearMode();return;}
   const race=e.race,list=LAB_TECHS[race]||[];
-  const {l,y}=actionSheet(labName(race).toUpperCase()+'  /  УМЕНИЯ',474);
+  const {l,y}=actionSheet(labName(race).toUpperCase()+'  /  УМЕНИЯ',552);
   const rowH=list.length>5?63:75;
+  {
+    // Три ступени «Новы»: каждая разрешает держать ещё одно орудие.
+    const left=l+17,top=y+60,tier=game.novaTier(me),next=NOVA_TIERS[tier];
+    const study=game.all.find(b=>b.team===me&&b.kind==='lab'&&b.hp>0&&b.study?.key==='nova')?.study;
+    const col=study?GOLD:next?'#ffb86b':LIME;
+    btn('lab-nova',left,top,676,70,()=>{
+      const err=issue('labResearch',[e],{key:'nova'});
+      if(err)warn(err);
+      else{clearMode();toast('Изучение · '+(next?next.name:'Нова'),CYAN);}
+    },study?GOLD:next?GOLD:LIME);
+    glyph('target',left+30,top+35,col,1.25);
+    label(study?study.name:next?next.name:'Нова · все ступени',left+60,top+22,18,col,'left','Russo',190);
+    label(next?'Разрешит держать орудий: '+(tier+1)+' · сейчас '+tier:'Можно держать три орудия',left+60,top+48,14,WHITE,'left','Exo',300);
+    for(let j=0;j<3;j++)plate(left+370+26*j,top+27,20,16,j<tier?col:'#081523','#b98a4e',3);
+    if(study){
+      label('Осталось '+Math.ceil(study.remaining)+' с',left+644,top+35,17,GOLD,'right','Russo');
+      fill(left+9,top+64,658*(1-study.remaining/study.total),3,GOLD);
+    }else if(next){
+      c.save();c.translate(left+504,top+35);c.scale(1.12,1.12);showCost(next.cost,0,0,100);c.restore();
+      glyph('time',left+578,top+35,DIM,.85);label(next.time+' с',left+594,top+35,15.5,WHITE);
+      label('›',left+654,top+35,24,CYAN,'center','Russo');
+    }else label('Изучено',left+644,top+35,17,LIME,'right','Russo');
+  }
   list.forEach((item,i)=>{
-    const left=l+17,top=y+64+i*(rowH+4);
+    const left=l+17,top=y+138+i*(rowH+4);
     const done=game.hasSkill(me,item.key,race);
     const study=game.all.find(b=>b.team===me&&b.kind==='lab'&&b.hp>0&&b.study?.key==='sk_'+item.key)?.study;
     const col=study?GOLD:done?LIME:CYAN;
@@ -2342,8 +2465,8 @@ function hangarMenu(){
   });
 }
 function techMenu(){
-  const e=view()[0],{l,x,y}=actionSheet('ИССЛЕДОВАНИЯ',474);
-  const race=e.race, left=l+17, top=y+61, busy=e.study?.key==='guard';
+  const e=view()[0],{l,x,y}=actionSheet('ИССЛЕДОВАНИЯ',538);
+  const race=e.race, left=l+17, top=y+59, busy=e.study?.key==='guard';
   const name=GUARD.names[race],color=[GOLD,'#78ffda','#c3ff77'][race];
   const detail=[
     '20% перехвата · ответный удар из штаба',
@@ -2370,10 +2493,30 @@ function techMenu(){
     glyph('time',left+559,top+41,DIM,.85);label(GUARD.time+' с',left+575,top+42,16,WHITE);
     label('›',left+644,top+40,25,color,'center','Russo');
   }
-  label('ДЛЯ ВСЕЙ АРМИИ',left+2,y+164,13.5,DIM);
-  label('За уровень  +15% урона  /  −10% входящего урона',left+674,y+164,14.5,DIM,'right');
+  {
+    const top=y+149,busyC=e.study?.key==='cooling',col='#8fd8ff';
+    btn('tech-cooling',left,top,676,56,()=>{
+      const err=issue('research',[e],{key:'cooling'});
+      if(err)warn(err);
+      else{clearMode();toast(COOLING.name+' · установка '+COOLING.time+' с');}
+    },e.cooling?LIME:CYAN);
+    glyph('pulse',left+31,top+28,e.cooling?LIME:col,.8);
+    label(COOLING.name,left+62,top+18,18,e.cooling?LIME:col,'left','Russo',150);
+    label('ЭТОТ ШТАБ',left+225,top+18,13,DIM,'left','Exo',104);
+    label('После залпов «Новы» остывает втрое быстрее · сейчас '+Math.round(e.heat||0)+'%',left+62,top+39,13.5,WHITE,'left','Exo',352);
+    if(e.cooling||busyC){
+      label(busyC?'Установка · '+Math.ceil(e.study.remaining)+' с':'Установлено',left+647,top+28,17,e.cooling?LIME:col,'right','Exo',190);
+      if(busyC)fill(left+9,top+50,658*(1-e.study.remaining/COOLING.time),3,GOLD);
+    }else{
+      c.save();c.translate(left+477,top+28);c.scale(1.12,1.12);showCost(COOLING.cost,0,0,112);c.restore();
+      glyph('time',left+559,top+28,DIM,.85);label(COOLING.time+' с',left+575,top+29,16,WHITE);
+      label('›',left+644,top+27,25,col,'center','Russo');
+    }
+  }
+  label('ДЛЯ ВСЕЙ АРМИИ',left+2,y+220,13.5,DIM);
+  label('Урон +15% за уровень  ·  броня выше уровня оружия врага: −30% за каждый уровень разницы',left+674,y+220,14,DIM,'right','Exo',540);
   Object.entries(researchTypes).forEach(([key,title],i)=>{
-    const {level,cost,time}=game.researchInfo(me,key),left=l+17,top=y+181+i*56;
+    const {level,cost,time}=game.researchInfo(me,key),left=l+17,top=y+236+i*58;
     const progress=game.bases(me).find(b=>b.study?.key===key)?.study;
     const color=progress?GOLD:level===3?LIME:CYAN;
     btn('tech-'+key,left,top,676,50,()=>{

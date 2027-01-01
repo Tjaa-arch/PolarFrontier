@@ -33,6 +33,15 @@ const RACES=[
 const NOVA_DELAY=3, NOVA_RELOAD=60, NOVA_RADIUS=130, NOVA_DAMAGE=900, NOVA_BLAST=320, NOVA_COST=[150,50], PULSE_RADIUS=210, FIELD_RADIUS=142;
 const RADAR_RADIUS=300, RADAR_DRAIN=5, CANNON_RANGE=240, CANNON_DELAY=3, CANNON_DAMAGE=600;
 const CONVERT_TIME=4, DISMANTLE_TIME=15, DISMANTLE_TICK=.5, DISMANTLE_RANGE=95, DISMANTLE_DMG=24;
+// «Новы» открываются ступенями: сколько ступеней изучено, столько орудий можно держать одновременно.
+const NOVA_TIERS=[.5,1,1.5].map((k,i)=>({name:'Нова '+['I','II','III'][i],cost:units.nova.cost.map(v=>Math.round(v*k)),time:[30,45,60][i]}));
+// Перегрев: выстрел греет каждый штаб стороны. Одна «Нова» успевает остыть к своей перезарядке, два залпа подряд — нет.
+const HEAT={shot:70,limit:100,cool:70/60,cooled:3.5,burn:.2};
+const COOLING={name:'Охлаждение',cost:[180,60],time:25};
+// Урон выстрела: от 60% до 160% номинала (10 → 6–16), среднее ровно 100%. Броня выше уровня оружия: −30% за каждый уровень разницы.
+const DAMAGE_MIN=.6,DAMAGE_MAX=1.6,DAMAGE_MODE=.8,ARMOR_STEP=.3;
+// Одно место на станции возмещается крупной порцией: три дрона дают столько же газа в минуту, сколько раньше.
+const GAS_TIME=2,GAS_LOAD=14,GAS_CREW=3,GRID=90;
 const DEFAULT_ORE=[4000,2000], DEFAULT_START=[380,95], CAPTURE_KINDS=['drone','scout','tank'];
 const THREAT={cruiser:100,tank:72,healer:62,wing:56,tower:52,nova:45,spy:36,scout:20,escort:14,drone:10,factory:8,hq:6,lab:5,gas:5,relay:4};
 const makeTactics=()=>({fire:'auto',prio:'strong',skipSpies:true,autoMine:false,mineC:3,mineA:1});
@@ -275,6 +284,8 @@ class Navigation {
 
 const LEVELS=['Разведка','Тактика','Ветеран','Маршал'];
 const isBuilding=e=>units[e.kind].building;
+// Дрон за работой не мешает проходу своих: сквозь добытчиков армия идёт, как в StarCraft.
+const isBusyWorker=e=>e.kind==='drone'&&Boolean(e.order==='gather'||e.constructing||e.repair||e.cast);
 const isArmy=e=>(units[e.kind].damage||e.kind==='healer')&&!isBuilding(e)&&!e.parent;
 const catalog=(k,race)=>k==='hq'?['drone']:k==='factory'?
   ['scout','tank','wing','spy','cruiser','healer']:k==='cruiser'&&race===1?['escort']:[];
@@ -336,6 +347,101 @@ function depositCount(n,a,seed=0,oSeed=0){
 // Сиды от 2^32 означают раскладку без взаимной видимости на старте. Меньшие сиды остались в сохранениях 3.9:
 // для них карта строится прежним алгоритмом, иначе жилы не совпадут с уже стоящими зданиями.
 const FAIR_LAYOUT=4294967296;
+// Сиды от 2^33: для трёх и четырёх игроков базы стоят на равных расстояниях друг от друга.
+const EQUAL_LAYOUT=2*FAIR_LAYOUT;
+// Ищет среди годных мест почти правильный треугольник, а для четверых прямоугольник или ромб случайного размера
+// и поворота. Ближайший враг у всех одинаково далеко, но по своей базе нельзя вычислить, где чужие.
+function equalSpots(size,rnd,footprint,fits,clearance){
+  const mx=150,my=140,tight=area===1,close=tight||size===4&&area===2,rockGap=close?78:98,lakeGap=close?86:115;
+  const want=tight?(size===4?16:40):size===4&&area===2?40:70;
+  // На тесных картах вчетвером пара машин может оказаться на скале: Match и так переставит их на свободное место.
+  const loose=close&&size===4?4:0;
+  const pool=[],quota=70,counts=[0,0,0,0];
+  for(let tries=0;tries<14000&&pool.length<quota*4;tries++){
+    const q=tries%4;
+    if(counts[q]>=quota)continue;
+    const p=point(Math.round(mx+((q&1)+rnd())*(W/2-mx)),Math.round(my+((q>>1)+rnd())*(H/2-my)));
+    if(blocked(p.x,p.y,rockGap)||lakeAt(p.x,p.y,lakeGap))continue;
+    const turns=[];
+    for(const sx of [1,-1])for(const sy of [1,-1]){const f=footprint(p,sx,sy);if(f.filter(q=>!fits(q)).length<=loose)turns.push({axes:{sx,sy},f});}
+    if(turns.length){pool.push({p,turns});counts[q]++;}
+  }
+  const n=pool.length,gap=new Float64Array(n*n);
+  if(n<size)return null;
+  for(let i=0;i<n;i++)for(let j=0;j<i;j++)gap[i*n+j]=gap[j*n+i]=dist(pool[i].p,pool[j].p);
+  const shuffle=list=>{for(let i=list.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1)),v=list[i];list[i]=list[j];list[j]=v;}return list;};
+  const order=shuffle(Array.from({length:n},(_,i)=>i)),near=Math.min(560,W*.3),sets=[];
+  // Разброс: насколько у игроков различаются ближайший соперник и среднее расстояние до всех.
+  const spread=(ids,d)=>{
+    const rows=ids.map((a,i)=>ids.filter((_,j)=>j!==i).map(b=>d(a,b)).sort((x,y)=>x-y));
+    const first=rows.map(r=>r[0]),mean=rows.map(r=>r.reduce((x,y)=>x+y,0)/r.length);
+    // Ближайший сосед важнее: общая дальность у ромба может немного отличаться.
+    return Math.max(Math.max(...first)/Math.min(...first)-1,(Math.max(...mean)/Math.min(...mean)-1)*.45);
+  };
+  const straight=(a,b)=>gap[a*n+b];
+  if(size===3){
+    for(const i of order){
+      let taken=0;
+      for(const j of order){
+        const d=gap[i*n+j];
+        if(j===i||d<near||taken>=6)continue;
+        for(const k of order){
+          if(k===i||k===j||Math.abs(gap[i*n+k]-d)>d*.05||Math.abs(gap[j*n+k]-d)>d*.05)continue;
+          sets.push([i,j,k]);taken++;break;
+        }
+      }
+      if(sets.length>=900)break;
+    }
+  }else{
+    // Диагонали параллелограмма делят друг друга пополам: ищем пары отрезков с общей серединой и проверяем расстояния.
+    const cell=70,buckets=new Map();
+    search:for(const i of order)for(const j of order){
+      if(j<=i||gap[i*n+j]<near*1.25)continue;
+      const a=pool[i].p,b=pool[j].p,x=(a.x+b.x)/2,y=(a.y+b.y)/2/YS,d=gap[i*n+j];
+      for(let u=-1;u<=1;u++)for(let v=-1;v<=1;v++)for(const o of buckets.get((Math.floor(x/cell)+u)*4096+Math.floor(y/cell)+v)||[]){
+        if(Math.max(o.d,d)>Math.min(o.d,d)*1.38||Math.hypot(o.x-x,o.y-y)>d*.055)continue;
+        const sides=[gap[i*n+o.i],gap[j*n+o.i],gap[i*n+o.j],gap[j*n+o.j]],lo=Math.min(...sides),hi=Math.max(...sides);
+        if(lo<near||lo<hi*.66)continue;
+        const ids=[i,o.i,j,o.j];
+        if(spread(ids,straight)<=.06)sets.push(ids);
+      }
+      const key=Math.floor(x/cell)*4096+Math.floor(y/cell),list=buckets.get(key);
+      if(list)list.push({i,j,x,y,d});else buckets.set(key,[{i,j,x,y,d}]);
+      if(sets.length>=2500)break search;
+    }
+  }
+  const list=shuffle(sets).slice(0,160),finals=[],enough=area===1?12:area===2?8:area===4?5:3;
+  for(const ids of list){
+    if(finals.length>=enough)break;
+    const o={ids,s:spread(ids,straight)};
+    for(let tries=0;tries<5;tries++){
+      // Разворот базы случайный: по нему не должно быть видно, в какой стороне враг.
+      const pick=o.ids.map(i=>pool[i].turns[Math.floor(rnd()*pool[i].turns.length)]);
+      let clear=Infinity;
+      for(let i=0;i<size;i++)for(let j=0;j<i;j++)clear=Math.min(clear,clearance(pick[i].f,pick[j].f));
+      if(clear>=want){finals.push({...o,pick});break;}
+    }
+  }
+  if(!finals.length)return null;
+  // Из случайных финалистов берём тот, где поровну не только по прямой, но и по земле, в обход скал и озёр.
+  terrainMask=points.map(p=>blocked(p.x,p.y,14));
+  const nav=new Navigation([]),memo=new Map();
+  const route=(a,b)=>{
+    const key=a<b?a*n+b:b*n+a;
+    if(!memo.has(key)){
+      let from=pool[a].p,sum=0;
+      for(const p of nav.path({...from,trail:[]},pool[b].p)){sum+=dist(from,p);from=p;}
+      memo.set(key,sum||gap[a*n+b]*2);
+    }
+    return memo.get(key);
+  };
+  for(const o of finals)o.score=o.s+spread(o.ids,route);
+  // Не всегда лучший: иначе на тесной карте выпадала бы одна и та же расстановка.
+  const least=Math.min(...finals.map(o=>o.score)),even=finals.filter(o=>o.score<=Math.max(least+.03,.12));
+  const best=even[Math.floor(rnd()*even.length)];
+  const seats=shuffle(best.ids.map((_,i)=>i));
+  return {picked:seats.map(i=>pool[best.ids[i]].p),axes:seats.map(i=>best.pick[i].axes)};
+}
 function configureMap(n,scale=1,seed=0,oSeed=0){
   const size=n===4?4:n===3?3:2;
   if(!validArea(scale))scale=1;
@@ -459,8 +565,8 @@ function configureMap(n,scale=1,seed=0,oSeed=0){
     // Четыре базы на «Рубеже» почти не помещаются: случайные наборы там редко подходят, поэтому сразу идём к подбору.
     const crowded=size===4&&area===1;
     const want=crowded?25:70,rockGap=crowded?80:98,lakeGap=crowded?90:115;
-    let best=null,bestScore=-Infinity;
-    for(let attempt=0;attempt<(crowded?0:700);attempt++){
+    let best=size>2&&normSeed>=EQUAL_LAYOUT?equalSpots(size,rnd,footprint,fits,clearance):null,bestScore=best?Infinity:-Infinity;
+    for(let attempt=0;attempt<(crowded||best?0:700);attempt++){
       const picked=[];
       for(let idx=0;idx<size;idx++){
         let chosen=null;
@@ -721,7 +827,7 @@ function baseAbilityCD(kind,race=0){
 const STEP=1/25;
 class Match {
   constructor(level=1, data, players=0, races=[],fieldArea=1,creative=false,botLevels=null,oreCaps=DEFAULT_ORE,startRes=null,allies=null,spawns=null,spawnSeed=0,oreSeed=0){
-    const seedVal=data?(Number.isInteger(data.spawnSeed)&&data.spawnSeed>0?data.spawnSeed:0):(Number.isInteger(spawnSeed)&&spawnSeed>0?FAIR_LAYOUT+(spawnSeed>>>0):0);
+    const seedVal=data?(Number.isInteger(data.spawnSeed)&&data.spawnSeed>0?data.spawnSeed:0):(Number.isInteger(spawnSeed)&&spawnSeed>0?EQUAL_LAYOUT+(spawnSeed>>>0):0);
     const oreSeedVal=data?(Number.isInteger(data.oreSeed)&&data.oreSeed>0?data.oreSeed:0):(Number.isInteger(oreSeed)&&oreSeed>0?oreSeed:0);
     configureMap(data?data.players:players,data?data.area:fieldArea,seedVal,oreSeedVal);
     const baseC=Array.isArray(startRes)&&Number.isFinite(Number(startRes[0]))?clamp(Math.round(Number(startRes[0])),0,99999):(creative?5000:DEFAULT_START[0]);
@@ -752,6 +858,9 @@ class Match {
     }
     // Only the host resolves strikes. Preserve the roll sequence across local saves.
     if(!Number.isInteger(this.s.guardSeed))this.s.guardSeed=Math.floor(Math.random()*4294967296);
+    if(!Number.isInteger(this.s.diceSeed))this.s.diceSeed=Math.floor(Math.random()*4294967296);
+    // Память движения и сетка соседей нужны только симуляции: в сохранения и пакеты они не попадают.
+    this.memory=new Map();this.cells=null;this.resisted=new Map();
     // Old 1.1 saves contained only the human faction.
     if(!this.s.races)this.s.races=Array.from({length:this.s.players||2},(_,i)=>validRace(races[i])?races[i]:0);
     if(!Array.isArray(this.s.allies)||this.s.allies.length!==this.s.races.length){
@@ -779,6 +888,12 @@ class Match {
       }
     }
     this.s.balanceVersion=16;
+    if(!Array.isArray(this.s.gained)||this.s.gained.length!==this.s.races.length)this.s.gained=this.s.races.map(()=>[0,0]);
+    // В сохранениях до 3.30 «Нова» не требовала исследований: уже построенные орудия остаются законными.
+    if(data)for(let t=0;t<this.s.races.length;t++)if(this.s.tech[t].nova===undefined){
+      const built=this.s.bodies.filter(b=>b.team===t&&b.kind==='nova'&&!b.illusion).length;
+      if(built)this.s.tech[t].nova=Math.min(NOVA_TIERS.length,built);
+    }
     this.effects=[]; this.events=[]; this.alarm=0;
     if(!data){
       if(players){
@@ -1087,10 +1202,30 @@ class Match {
   unlockAllSkills(team=0){
     const tech=this.s.tech[team]||(this.s.tech[team]={});
     for(const list of LAB_TECHS)for(const item of list)tech['sk_'+item.key]=1;
+    tech.nova=NOVA_TIERS.length;
+  }
+  novaTier(team){return clamp(this.s.tech[team]?.nova||0,0,NOVA_TIERS.length);}
+  novaCount(team){return (this.buildings||this.all).filter(b=>b.kind==='nova'&&b.team===team&&b.hp>0&&!b.illusion).length;}
+  // Пустая строка, если стороне можно поставить ещё одну «Нову».
+  novaLock(team){
+    const tier=this.novaTier(team);
+    if(this.novaCount(team)<tier)return '';
+    if(tier>=NOVA_TIERS.length)return 'Предел · '+NOVA_TIERS.length+' «Новы»';
+    return (tier?'Для ещё одной «Новы» изучите «':'Сначала изучите «')+NOVA_TIERS[tier].name+'» · '+labName(this.s.races[team]);
+  }
+  researchNova(b){
+    const next=NOVA_TIERS[this.novaTier(b.team)];
+    if(!next)return 'Все ступени «Новы» изучены';
+    if(this.buildings.some(q=>q.team===b.team&&q.hp>0&&q.study?.key==='nova'))return 'Уже изучается';
+    const owner=this.isCreativeOwner(b.team);
+    if(!(owner&&this.s.creative.freeBuild)&&!this.spend(b.team,next.cost))return 'Не хватает ресурсов';
+    b.study={key:'nova',name:next.name,remaining:owner&&this.s.creative.instantProd?0:next.time,total:next.time};
+    return '';
   }
   labResearch(b,key){
     if(!b||b.kind!=='lab'||b.build||b.illusion||b.hp<=0)return 'Выберите готовое здание технологий';
     if(b.study)return 'Идёт исследование';
+    if(key==='nova')return this.researchNova(b);
     const info=labTechInfo(b.race,key);
     if(!info)return 'Улучшение недоступно';
     const skKey='sk_'+key;
@@ -1105,6 +1240,7 @@ class Match {
   // Technology belongs to the commander. Captured units keep their species.
   researchInfo(team,key){
     if(key==='guard')return {level:0,cost:GUARD.cost,time:GUARD.time};
+    if(key==='cooling')return {level:0,cost:COOLING.cost,time:COOLING.time};
     const level=this.s.tech[team][key]||0;
     return {level,cost:[125+75*level,30+25*level],time:15+8*level};
   }
@@ -1113,6 +1249,8 @@ class Match {
     if(b.study)return 'Штаб ведёт исследование';
     if(key==='guard'){
       if(b.guard)return 'Защита уже установлена';
+    }else if(key==='cooling'){
+      if(b.cooling)return 'Охлаждение уже установлено в этом штабе';
     }else{
       if(!Object.prototype.hasOwnProperty.call(researchTypes,key))return 'Неизвестное исследование';
       if(this.bases(b.team).some(q=>q.study?.key===key))return 'Уже исследуется в другом штабе';
@@ -1122,8 +1260,12 @@ class Match {
     const free=this.isCreativeOwner(b.team)&&this.s.creative.freeBuild;
     if(!free&&!this.spend(b.team,cost))return 'Не хватает ресурсов';
     const instant=this.isCreativeOwner(b.team)&&this.s.creative.instantProd;
-    b.study={key,remaining:instant?.01:time};
+    b.study={key,remaining:instant?.01:time,total:time};
     return '';
+  }
+  // Всё добытое проходит здесь: по этим суммам интерфейс показывает доход в секунду.
+  gain(team,res,amount){
+    this.s.stock[team][res]+=amount;this.s.gained[team][res]+=amount;
   }
   spend(team,cost){
     const stock=this.s.stock[team];
@@ -1264,7 +1406,7 @@ class Match {
     this.emit('roar',e,{team:e.team},1.25);
     const affected=new Set();
     for(const u of this.all){
-      if(this.allied(u.team,e.team)||u.hp<=0||isBuilding(u))continue;
+      if(this.allied(u.team,e.team)||u.hp<=0||isBuilding(u)||u.inside)continue;
       const base=this.hq(u.team,u);
       if(!base)continue;
       if(!u.fearUntil){
@@ -1348,8 +1490,8 @@ class Match {
           const cost=stats(q.kind,q.race).cost;
           const gc=Math.max(10,Math.round(cost[0]*.5/30));
           const ga=cost[1]>0?Math.max(3,Math.round(cost[1]*.5/30)):2;
-          this.s.stock[e.team][0]+=gc;
-          this.s.stock[e.team][1]+=ga;
+          this.gain(e.team,0,gc);
+          this.gain(e.team,1,ga);
           if(!e.team||this.s.players){
             this.emit('income',e,{team:e.team,res:0,amount:gc},.72);
             if(ga>0)this.emit('income',point(e.x+16,e.y-10),{team:e.team,res:1,amount:ga},.72);
@@ -1440,9 +1582,14 @@ class Match {
     if(!enemy||this.allied(enemy.team,e.team)||enemy.hp<=0||this.hidden(enemy,e.team)||
        (enemy.infection&&this.allied(enemy.infection.team,e.team))||dist(enemy,leader)>260){
       enemy=null;
-      let best=190;
-      for(const q of this.all)if(q.hp>0&&!this.allied(q.team,e.team)&&!(q.infection&&this.allied(q.infection.team,e.team))){
-        const d=dist(leader,q);if(d<best&&!this.hidden(q,e.team)){best=d;enemy=q;}
+      const own=this.get(e.target),m=this.motion(e);
+      if(own&&own.hp>0&&!this.allied(own.team,e.team)&&dist(leader,own)<190&&!this.hidden(own,e.team))enemy=own;
+      else if(this.s.time>=m.scanAt){
+        m.scanAt=this.s.time+.2;
+        let best=190;
+        for(const q of this.near(leader,190))if(!this.allied(q.team,e.team)&&!(q.infection&&this.allied(q.infection.team,e.team))){
+          const d=dist(leader,q);if(d<best&&!this.hidden(q,e.team)){best=d;enemy=q;}
+        }
       }
     }
     e.target=enemy?.id||0;
@@ -1488,11 +1635,11 @@ class Match {
     if(!isBuilding(e)&&e.lastHit===undefined)e.lastHit=-10;
   }
   bases(t){
-    return this.all.filter(b=>b.kind==='hq'&&!b.illusion&&b.team===t&&!b.build&&b.hp>0);
+    return (this.buildings||this.all).filter(b=>b.kind==='hq'&&!b.illusion&&b.team===t&&!b.build&&b.hp>0);
   }
   hq(team=0,near){
     let best,d=Infinity;
-    for(const b of this.all){
+    for(const b of this.buildings||this.all){
       if(b.kind!=='hq'||b.illusion||b.team!==team||b.build||b.hp<=0)continue;
       if(!near)return b;
       const gap=dist(near,b);
@@ -1500,20 +1647,45 @@ class Match {
     }
     return best;
   }
+  // Соседей ищем в сетке, а не перебором всей карты.
+  buildGrid(){
+    const cells=this.cells=new Map();
+    for(const e of this.all){
+      if(e.hp<=0)continue;
+      const key=Math.floor(e.x/GRID)*1024+Math.floor(e.y/GRID),list=cells.get(key);
+      if(list)list.push(e);else cells.set(key,[e]);
+    }
+  }
+  near(p,r){
+    if(!this.cells)this.buildGrid();
+    const out=[],x1=Math.floor((p.x+r)/GRID),y0=Math.max(0,Math.floor((p.y-r*YS)/GRID)),y1=Math.floor((p.y+r*YS)/GRID);
+    for(let x=Math.max(0,Math.floor((p.x-r)/GRID));x<=x1;x++)for(let y=y0;y<=y1;y++){
+      const list=this.cells.get(x*1024+y);
+      if(list)for(const e of list)if(e.hp>0)out.push(e);
+    }
+    return out;
+  }
+  motion(e){
+    let m=this.memory.get(e.id);
+    if(!m)this.memory.set(e.id,m={vx:0,vy:0,moved:-1,gx:NaN,gy:NaN,best:Infinity,rest:0,at:0,restUntil:0,detourUntil:0,turn:e.id&1?1:-1,fails:0,
+      side:0,sideOf:0,sideUntil:0,dir:-1,dirSince:0,scanAt:0,waitUntil:0,awayUntil:0,ax:0,ay:0});
+    return m;
+  }
   spawn(kind,team,p,dir=0,race=this.s.races[team]){
     const e={kind,team,race,x:p.x,y:p.y,dir,id:++this.s.id,hp:stats(kind,race).hp, build:0, queue:[], prod:0,
       cooldown:0,order:'idle',target:0,goal:null,trail:[],repath:0, cargo:0, mine:-1, mining:0};
-    this.prepare(e);e.hp=this.maxHP(e);this.all.push(e);
+    this.prepare(e);e.hp=this.maxHP(e);this.all.push(e);this.cells=null;
     if(this.byId)this.byId.set(e.id,e);
     return e;
   }
   refresh(){
     this.byId=new Map(this.all.map(e=>[e.id,e]));
+    this.cells=null;
     this.buildings=this.all.filter(isBuilding);
     this.nav=new Navigation(this.buildings);
     for(const e of this.all){
       e.repath=0;
-      if(!isBuilding(e)&&!e.buried&&!units[e.kind].air&&this.nav.mask[gridIndex(e)]){
+      if(!isBuilding(e)&&!e.buried&&!e.inside&&!units[e.kind].air&&this.nav.mask[gridIndex(e)]){
         Object.assign(e,this.nav.free(e));
       }
     }
@@ -1529,6 +1701,7 @@ class Match {
   }
   check(t,kind,race=this.s.races[t]){
     if(this.isCreativeOwner(t)&&this.s.creative.freeBuild)return '';
+    if(kind==='nova'){const lock=this.novaLock(t);if(lock)return lock;}
     const a=stats(kind,race), res=this.s.stock[t];
     if(res[0]<a.cost[0])return 'Не хватает кристаллов';
     if(res[1]<a.cost[1])return 'Не хватает газа';
@@ -1572,7 +1745,8 @@ class Match {
     }
     // Do not reveal a hidden enemy by rejecting placement. refresh() moves
     // ground units out of the new footprint on the authoritative simulation.
-    if(this.all.some(b=>b.id!==ignoreId&&!isBuilding(b)&&!units[b.kind].air&&dist(b,p)<r+units[b.kind].r+3&&
+    // Своя и союзная техника сама отъезжает с площадки.
+    if(this.all.some(b=>b.id!==ignoreId&&!isBuilding(b)&&!units[b.kind].air&&!this.allied(b.team,t)&&dist(b,p)<r+units[b.kind].r+3&&
         !this.hidden(b,t)))return 'Место занято техникой';
     if(k==='relay'&&this.supply(t).cap>=64)return 'Максимум снабжения';
     return '';
@@ -1978,10 +2152,11 @@ class Match {
   }
   visible(e,t=me){
     if((e.team!==undefined&&this.allied(e.team,t))||this.s.players&&this.s.removed.includes(t))return true;
+    if(e.inside)return false;   // Дрон внутри станции укрыт её корпусом.
     if(t===0&&this.isCreativeOwner(0)&&this.s.creative?.noFog)return true;
     const stealth=e.cloaked||e.buried;
-    return this.all.some(b=>{
-      if(!this.allied(b.team,t)||b.hp<=0)return false;
+    return this.near(e,320).some(b=>{
+      if(!this.allied(b.team,t))return false;
       const sensor=b.radar||b.senseUntil>this.s.time;
       if((stealth&&!sensor)||Math.abs(b.x-e.x)>320||Math.abs(b.y-e.y)>320*YS)return false;
       const d=dist(b,e);
@@ -1992,7 +2167,7 @@ class Match {
     });
   }
   hidden(e,t=me){
-    return !!(e.cloaked||e.buried)&&!this.visible(e,t);
+    return !!(e.cloaked||e.buried||e.inside)&&!this.visible(e,t);
   }
   set(e,order,dest=null,target=0){
     if(e.buried)return;
@@ -2000,6 +2175,7 @@ class Match {
       if(order==='move'||order==='hold')this.cancelCharge(e);
       else return;
     }
+    if(e.inside)this.leaveStation(e);
     delete e.cast;delete e.patrol;delete e.converting;delete e.dismantle;delete e.constructing;
     delete e.guardId;delete e.guardPos;delete e.returnPos;delete e.repairOnce;
     if(e.repair){e.repair=false;delete e.patient;}
@@ -2215,83 +2391,155 @@ class Match {
       if(unitFinalOrder==='patrol'&&spot)e.patrol={a:point(e.x,e.y),b:point(spot.x,spot.y),toB:true};
     }
   }
+  // Место занято своими, которые уже пришли сюда же: толпа у одной точки считается прибывшей.
+  crowded(e,dest,gap,range){
+    const r=units[e.kind].r,air=!!units[e.kind].air;
+    let room=0;
+    for(const u of this.near(dest,gap+34)){
+      if(u===e||u.team!==e.team||u.inside||u.buried||units[u.kind].building||!!units[u.kind].air!==air||dist(u,dest)>gap+4)continue;
+      const m=this.memory.get(u.id);
+      if(u.moving&&!(m&&Math.abs(m.gx-dest.x)+Math.abs(m.gy-dest.y)<70))continue;
+      room+=sq(2*units[u.kind].r);
+    }
+    return room>0&&gap<=Math.sqrt((room+sq(2*r))/Math.PI)*1.15+range+r*.5;
+  }
+  // Свободный юнит, загородивший узкий проход, отходит в сторону или вперёд по ходу движения.
+  askRoom(e,ux,uy,r){
+    const t=this.s.time;
+    for(const u of this.near(e,r+48)){
+      if(u===e||u.team!==e.team||isBuilding(u)||!!units[u.kind].air!==!!units[e.kind].air||u.inside||u.buried||u.parent)continue;
+      if(u.order!=='idle'||u.goal||u.target||u.charge||u.cast||u.constructing||u.dismantle||u.converting||u.repair)continue;
+      const ox=u.x-e.x,oy=(u.y-e.y)/YS,ahead=ox*ux+oy*uy,lat=ux*oy-uy*ox;
+      if(ahead<0||ahead>r+units[u.kind].r+14||Math.abs(lat)>r+units[u.kind].r)continue;
+      const m=this.motion(u);
+      if(t<m.awayUntil+2.5)continue;   // Только что уступил: не гоняем его туда-сюда.
+      const s=lat>0?1:-1;
+      for(const [ax,ay] of [[-uy*s,ux*s],[uy*s,-ux*s],[ux,uy]]){
+        const q=point(u.x+ax*36,u.y+ay*36*YS);
+        if(q.x<20||q.x>W-20||q.y<20||q.y>H-20||!units[u.kind].air&&!this.nav.clear(u,q))continue;
+        m.ax=ax;m.ay=ay;m.awayUntil=t+.75;break;
+      }
+    }
+  }
+  stepAside(e,dt){
+    const m=this.memory.get(e.id);
+    if(!m||this.s.time>=m.awayUntil||e.order!=='idle'||e.goal||e.target)return;
+    const v=stats(e.kind,e.race).speed*dt,q=point(clamp(e.x+m.ax*v,15,W-15),clamp(e.y+m.ay*v*YS,15,H-15));
+    if(!units[e.kind].air&&this.nav.mask[gridIndex(q)]){m.awayUntil=0;return;}
+    e.x=q.x;e.y=q.y;e.moving=true;m.vx=m.ax*v/dt;m.vy=m.ay*v/dt;m.moved=this.s.time;
+  }
   walk(e,dest,dt,range=3){
-    if(!dest||dist(e,dest)<=range){e.stuck=0;return true;}
-    const info=stats(e.kind,e.race);
+    if(!dest)return true;
+    const gap=dist(e,dest),m=this.motion(e),t=this.s.time;
+    if(!(Math.abs(m.gx-dest.x)+Math.abs(m.gy-dest.y)<=40)){
+      m.gx=dest.x;m.gy=dest.y;m.best=Infinity;m.at=t;m.restUntil=0;m.detourUntil=0;m.fails=0;
+    }
+    if(gap<=range){m.best=Infinity;m.at=t;m.fails=0;return true;}
+    const worker=isBusyWorker(e);
+    // «Мягкая» цель: юнит просто идёт на место. Бой, стройка, ремонт и добыча должны дойти точно.
+    const soft=!e.target&&!e.cast&&!worker&&!e.repair;
+    if(soft&&t<m.restUntil)return true;
+    if(t<m.waitUntil)return false;
+    const info=stats(e.kind,e.race),air=!!info.air,r=units[e.kind].r;
     if(e.repath<=0||!e.trail.length){
-      e.trail=info.air?[point(dest.x,dest.y)]:this.nav.path(e,dest);
+      e.trail=air?[point(dest.x,dest.y)]:this.nav.path(e,dest);
       e.repath=.8+e.id%7*.07;
     }
-    if(!e.trail.length){e.stuck=0;return true;}
+    // Не толпимся у одного угла: промежуточную точку можно срезать, если следующая уже видна напрямую.
+    while(e.trail.length>1&&dist(e,e.trail[0])<=r+8&&this.nav.clear(e,e.trail[1]))e.trail.shift();
+    if(!e.trail.length)return true;
     const p=e.trail[0], dx=p.x-e.x, dy=(p.y-e.y)/YS, d=Math.hypot(dx,dy);
-    const speed=(e.pace&&!e.target?e.pace:info.speed)*(e.slowUntil>this.s.time?.65:1);
+    const speed=(e.pace&&!e.target?e.pace:info.speed)*(e.slowUntil>t?.65:1);
     const step=speed*dt;
+    let rest=d;
+    for(let i=1;i<e.trail.length;i++)rest+=dist(e.trail[i-1],e.trail[i]);
+    // Маршрут пересчитан (рядом построили здание): сдвигаем отсчёт, а не принимаем скачок длины за движение.
+    if(Math.abs(rest-m.rest)>20)m.best+=rest-m.rest;
+    m.rest=rest;
+    if(!(rest>=m.best-3)){
+      if(m.best<Infinity)m.fails=0;
+      m.best=rest;m.at=t;
+    }
+    const stalled=t-m.at;
+    if(soft&&stalled>.3&&(m.fails>=5||this.crowded(e,dest,gap,range))){
+      e.trail=[];m.best=Infinity;m.at=t;m.fails=0;m.restUntil=t+1.5;return true;
+    }
     if(d>0){
-      let vx=dx/d, vy=dy/d;
-      // Плавный обход впереди идущего союзного юнита (правостороннее смещение), чтобы быстрые юниты не упирались в спины медленных.
-      const isWorker=e.kind==='drone'&&(e.order==='gather'||e.constructing||e.repair||e.cast);
-      if(!info.air&&!isWorker){
+      let ux=dx/d, uy=dy/d;
+      if(stalled>.45&&!worker)this.askRoom(e,ux,uy,r);
+      if(stalled>1&&t>=m.detourUntil){
+        // Упёрлись надолго: пробуем обойти, а если впереди плотный свой строй, спокойно ждём и не мечемся.
+        m.fails++;m.at=t;e.repath=0;
+        if(m.fails%3===0){m.waitUntil=t+.8+e.id%5*.12;return false;}
+        if(m.fails%3===2)m.turn=-m.turn;
+        m.detourUntil=t+.55+e.id%4*.1;
+      }
+      const detour=t<m.detourUntil;
+      if(detour){
+        const cs=Math.cos(1.15),sn=Math.sin(1.15)*m.turn;
+        [ux,uy]=[ux*cs-uy*sn,ux*sn+uy*cs];
+      }
+      let vx=ux, vy=uy, brake=0;
+      if(!worker){
         let sx=0,sy=0;
-        const myR=units[e.kind].r;
-        for(const u of this.all){
-          if(u===e||u.hp<=0||u.buried||units[u.kind].building||units[u.kind].air)continue;
-          if(u.team!==e.team&&(u.cloaked||e.cloaked))continue;
-          const lim=myR+units[u.kind].r+8;
-          if(Math.abs(u.x-e.x)>lim||Math.abs(u.y-e.y)>lim*YS)continue;
-          const ux=u.x-e.x, uy=(u.y-e.y)/YS, ud=Math.hypot(ux,uy);
-          if(ud<.001||ud>=lim)continue;
-          const dot=(ux*vx+uy*vy)/ud;
-          if(dot>.35){
-            const w=(1-ud/lim)*dot;
-            // Правостороннее уклонение + лёгкое отталкивание от препятствия.
-            sx+=(-vy*0.85-ux/ud*0.45)*w;
-            sy+=(vx*0.85-uy/ud*0.45)*w;
+        for(const u of this.near(e,r+64)){
+          const info2=units[u.kind];
+          if(u===e||info2.building||!!info2.air!==air||u.buried||u.inside||u.parent||e.parent)continue;
+          if(u.team!==e.team?u.cloaked||e.cloaked:isBusyWorker(u))continue;
+          const wide=r+info2.r,ox=u.x-e.x,oy=(u.y-e.y)/YS,ahead=ox*ux+oy*uy;
+          if(ahead<=0||ahead>wide+26)continue;
+          const lat=ux*oy-uy*ox;          // По какую сторону от нашего курса стоит сосед.
+          if(Math.abs(lat)>=wide+2)continue;
+          const q=this.memory.get(u.id),live=q&&t-q.moved<.1,wx=live?q.vx:0,wy=live?q.vy:0;
+          const along=wx*ux+wy*uy,cross=ux*wy-uy*wx;
+          if(along>speed*.8)continue;     // Идёт туда же не медленнее нас.
+          const w=clamp(1-(ahead-wide*.6)/(wide*.4+26),.15,1);
+          let side;
+          if(m.sideOf===u.id&&t<m.sideUntil)side=m.side;
+          else if(live&&Math.abs(cross)>speed*.5&&Math.abs(along)<speed*.6){
+            // Пересечение курсов: все берут вправо, как на кольце, а младший ещё и притормаживает.
+            side=1;
+            if(e.id>u.id)brake=Math.max(brake,.3*w);
           }
+          else{
+            // Обходим с той стороны, где уже свободнее. При лобовой встрече оба берут вправо от себя и расходятся.
+            side=Math.abs(lat)>1.5?(lat>0?-1:1):1;
+            m.side=side;m.sideOf=u.id;m.sideUntil=t+.7;
+          }
+          sx+=-uy*side*w;sy+=ux*side*w;
         }
         if(sx||sy){
-          vx+=sx*1.1; vy+=sy*1.1;
+          const n=Math.hypot(sx,sy),k=Math.min(1.25,n)/n;
+          vx+=sx*k;vy+=sy*k;
           const vl=Math.hypot(vx,vy);
           if(vl>.001){vx/=vl;vy/=vl;}
         }
       }
-      const moveLen=Math.min(d,step);
-      const nx=clamp(e.x+vx*moveLen,15,W-15), ny=clamp(e.y+vy*moveLen*YS,15,H-15);
-      const ox=e.x, oy=e.y;
-      if(info.air||!this.nav.mask[gridIndex(point(nx,ny))]){
-        e.x=nx; e.y=ny;
-      }else{
-        // Если обходной вектор упёрся в скалу — пробуем прямой шаг к точке маршрута.
-        const f=Math.min(1,step/d);
-        const fx=clamp(e.x+dx*f,15,W-15), fy=clamp(e.y+dy*f*YS,15,H-15);
-        if(!this.nav.mask[gridIndex(point(fx,fy))]){e.x=fx;e.y=fy;}
+      const len=Math.min(detour?step:d,step)*(1-brake);
+      for(const [wx,wy] of [[vx,vy],[ux,uy],[dx/d,dy/d]]){
+        const q=point(clamp(e.x+wx*len,15,W-15),clamp(e.y+wy*len*YS,15,H-15));
+        if(!air&&this.nav.mask[gridIndex(q)])continue;
+        m.vx=(q.x-e.x)/dt;m.vy=(q.y-e.y)/YS/dt;m.moved=t;
+        e.x=q.x;e.y=q.y;break;
       }
-      e.dir=heading(e,p); e.moving=true;
-      const moved=dist({x:ox,y:oy},e);
-      if(moved<step*.28){
-        e.stuck=(e.stuck||0)+dt;
-        if(e.stuck>.48){
-          const dDest=dist(e,dest);
-          // Если цель совсем рядом и уже занята союзником — считаем, что юнит прибыл на позицию, не толкаемся вечно.
-          if(dDest<=Math.max(range+30,units[e.kind].r*2.8)&&!e.target&&e.order!=='gather'&&!e.constructing&&!e.cast&&!e.repair){
-            const crowded=this.all.some(u=>u!==e&&u.hp>0&&u.team===e.team&&!units[u.kind].building&&dist(u,dest)<28);
-            if(crowded){e.stuck=0;e.trail=[];return true;}
-          }
-          // Иначе делаем боковой рывок и перестраиваем маршрут.
-          if(!info.air){
-            const side=(e.id&1)?1:-1;
-            const jx=clamp(e.x-vy*side*10,15,W-15), jy=clamp(e.y+vx*side*10*YS,15,H-15);
-            if(!this.nav.mask[gridIndex(point(jx,jy))]){e.x=jx;e.y=jy;}
-          }
-          e.repath=0; e.stuck=0;
-        }
-      }else{
-        e.stuck=Math.max(0,(e.stuck||0)-dt*2);
-      }
+      // Корпус поворачивает по устойчивому курсу, а не дёргается от каждого толчка.
+      const look=heading(point(0,0),point(vx,vy*YS));
+      if(look!==m.dir){m.dir=look;m.dirSince=t;}
+      if(look!==e.dir&&(t-m.dirSince>=.11||Math.abs(((look-e.dir+12)%8)-4)>=3))e.dir=look;
+      e.moving=true;
     }
     if(dist(e,p)<=step+.5)e.trail.shift();
     const done=!e.trail.length||dist(e,dest)<=range;
-    if(done)e.stuck=0;
+    if(done){m.best=Infinity;m.at=t;m.fails=0;}
     return done;
+  }
+  takeOre(e,m){
+    const take=Math.min(m.type?GAS_LOAD:12,this.oreRemaining(e.mine));
+    e.mining=0;
+    if(take<=0)return false;
+    this.s.oreLeft[e.mine]-=take;
+    e.resource=m.type;e.cargo=take;e.repath=0;
+    return true;
   }
   mine(e,dt){
     const m=ore[e.mine], h=this.hq(e.team,e);
@@ -2299,39 +2547,113 @@ class Match {
     if(e.cargo){
       if(e.drop!==h.id){e.drop=h.id;e.repath=0;}
       if(this.walk(e,h,dt,74)){
-        this.s.stock[e.team][e.resource]+=e.cargo;
+        this.gain(e.team,e.resource,e.cargo);
         if(!e.team||this.s.players)this.emit('income',e,{team:e.team,res:e.resource,amount:e.cargo},.72);
         e.cargo=0;e.repath=0;
       }
-    }else{
-      if(m.type===1&&!this.canHarvestGas(e.team,e.mine)){
-        this.set(e,'idle');
-        return;
-      }
-      if(this.oreRemaining(e.mine)<=0){
-        const alt=ore.filter(o=>o.type===m.type&&this.oreRemaining(o.i)>0&&(o.type===0||this.canHarvestGas(e.team,o.i))&&dist(o,e)<420)
-          .sort((a,b)=>dist(a,e)-dist(b,e))[0];
-        if(alt)this.gather(e,alt.i);
-        else{this.set(e,'idle');this.notify(MINE_NAMES[m.type]+' в залежи исчерпаны','alarm',e.team);}
-        return;
-      }
-      // Распределяем дронов по дуге вокруг жилы или газовой станции, чтобы 3-4 дрона добывали одновременно без толкотни.
-      const ang=(e.id*2.39996)%TAU;
-      const rad=m.type===1?(units.gas.r+16):14;
-      const reach=m.type===1?(units.gas.r+26):30;
-      const spot=point(clamp(m.x+Math.cos(ang)*rad,24,W-24),clamp(m.y+Math.sin(ang)*rad*YS,24,H-24));
-      if(dist(e,m)<=reach||this.walk(e,spot,dt,m.type===1?22:18)){
-        e.dir=heading(e,m); e.mining+=dt;
-        if(e.mining>=2.2){
-          e.mining=0;
-          const want=m.type?9:12;
-          const take=Math.min(want,this.oreRemaining(e.mine));
-          if(take<=0){this.set(e,'idle');return;}
-          this.s.oreLeft[e.mine]-=take;
-          e.resource=m.type;e.cargo=take;e.repath=0;
-        }
-      }
+      return;
     }
+    if(m.type===1&&!this.canHarvestGas(e.team,e.mine)&&this.oreRemaining(e.mine)>0){
+      this.set(e,'idle');
+      return;
+    }
+    if(this.oreRemaining(e.mine)<=0){
+      const alt=ore.filter(o=>o.type===m.type&&this.oreRemaining(o.i)>0&&(o.type===0||this.canHarvestGas(e.team,o.i))&&dist(o,e)<420)
+        .sort((a,b)=>dist(a,e)-dist(b,e))[0];
+      if(alt)this.gather(e,alt.i);
+      else{this.set(e,'idle');this.notify(MINE_NAMES[m.type]+' в залежи исчерпаны','alarm',e.team);}
+      return;
+    }
+    if(m.type===1){this.mineGas(e,m,h,dt);return;}
+    // Распределяем дронов по дуге вокруг жилы, чтобы 3-4 дрона добывали одновременно без толкотни.
+    const ang=(e.id*2.39996)%TAU;
+    const spot=point(clamp(m.x+Math.cos(ang)*14,24,W-24),clamp(m.y+Math.sin(ang)*14*YS,24,H-24));
+    if(dist(e,m)<=30||this.walk(e,spot,dt,18)){
+      e.dir=heading(e,m); e.mining+=dt;
+      if(e.mining>=2.2&&!this.takeOre(e,m))this.set(e,'idle');
+    }
+  }
+  // Внутри станции помещается один дрон. Остальные назначенные ждут снаружи в порядке прибытия.
+  // Места ищем среди проходимых точек вокруг станции: рядом может стоять скала или другое здание.
+  stationDocks(st){
+    const docks=this.nav.docks||(this.nav.docks=new Map());   // Застройка меняется вместе с навигацией.
+    let d=docks.get(st.id);
+    if(d)return d;
+    const h=this.hq(st.team,st)||st,to=Math.atan2((h.y-st.y)/YS,h.x-st.x);
+    const find=(turns,rings,taken)=>{
+      for(const ring of rings)for(const turn of turns){
+        const r=units.gas.r+ring,p=point(st.x+Math.cos(to+turn)*r,st.y+Math.sin(to+turn)*r*YS);
+        if(p.x<24||p.x>W-24||p.y<24||p.y>H-24||this.nav.mask[gridIndex(p)])continue;
+        if(!taken.some(q=>dist(p,q)<15))return p;
+      }
+      return null;
+    };
+    const fan=(from,step)=>Array.from({length:Math.ceil(Math.PI/step)},(_,k)=>k*step).flatMap(a=>a?[from+a,from-a]:[from]);
+    const exit=find(fan(0,.2),[16,24,34,46,60],[])||this.nav.free(st,h)||h;
+    const line=[];
+    while(line.length<6){
+      const p=find(fan(.75,.25),[21,30,40,52,66],[exit,...line]);
+      if(!p)break;
+      line.push(p);
+    }
+    if(!line.length)line.push(exit);
+    d={exit,line,reach:Math.max(units.gas.r+90,...[exit,...line].map(p=>dist(p,st)+45))};
+    docks.set(st.id,d);
+    return d;
+  }
+  mineGas(e,m,h,dt){
+    const st=this.gasStationOn(e.mine);
+    if(e.inside===st.id){
+      e.x=st.x;e.y=st.y;e.mining+=dt;
+      if(e.mining>=GAS_TIME){
+        const ok=this.takeOre(e,m);
+        this.leaveStation(e);
+        if(!ok)this.set(e,'idle');
+      }
+      return;
+    }
+    const line=st.line||(st.line=[]),docks=this.stationDocks(st).line;
+    let place=line.indexOf(e.id);
+    const slot=docks[Math.min(place<0?line.length:place,docks.length-1)];
+    // Дошёл до станции или до своего места: в очереди. Первый заходит, как только внутри свободно.
+    const here=dist(e,st)<=units.gas.r+27||dist(e,slot)<=8;
+    if(place<0&&here)place=line.push(e.id)-1;
+    if(place===0&&!st.guest&&(here||dist(e,st)<=units.gas.r+33)){
+      line.shift();
+      st.guest=e.id;e.inside=st.id;e.mining=.001;e.trail=[];e.moving=false;
+      e.x=st.x;e.y=st.y;
+      return;
+    }
+    if(dist(e,slot)>7&&!this.walk(e,slot,dt,6))return;
+    e.dir=heading(e,st);
+  }
+  leaveStation(e){
+    const st=this.get(e.inside);
+    delete e.inside;e.mining=0;e.trail=[];e.repath=0;
+    if(!st)return;
+    if(st.guest===e.id)st.guest=0;
+    const p=this.stationDocks(st).exit;
+    e.x=p.x;e.y=p.y;
+  }
+  // Выбывшие, переназначенные и погибшие не держат очередь.
+  tidyStations(){
+    for(const st of this.buildings){
+      if(st.kind!=='gas')continue;
+      if(st.guest){
+        const g=this.get(st.guest);
+        if(!g||g.hp<=0||g.inside!==st.id)st.guest=0;
+      }
+      if(!st.line?.length)continue;
+      const reach=this.stationDocks(st).reach;
+      st.line=st.line.filter(id=>{
+        const d=this.get(id);
+        return d&&d.hp>0&&d.team===st.team&&d.order==='gather'&&d.mine===st.gasNode&&!d.cargo&&!d.inside&&dist(d,st)<reach;
+      });
+    }
+  }
+  gasWaiting(e){
+    const st=e.kind==='drone'&&e.order==='gather'&&ore[e.mine]?.type===1&&!e.cargo&&!e.inside?this.gasStationOn(e.mine):null;
+    return Boolean(st?.line?.includes(e.id));
   }
   emit(type,b,fields,life){
     if(this.effects.length>=240){
@@ -2365,6 +2687,8 @@ class Match {
     this.s.bodies=this.all.filter(e=>e.hp>0);
     if(rebuild)this.refresh();
     else for(const [id,e] of this.byId)if(e.hp<=0)this.byId.delete(id);
+    this.cells=null;
+    if(this.memory.size>this.all.length*2+40)for(const id of this.memory.keys())if(!this.byId.has(id))this.memory.delete(id);
   }
   work(b,dt){
     if(!b.queue.length)return;
@@ -2494,7 +2818,7 @@ class Match {
     if(this.s.time+1e-7<e.charge.at)return;
     this.cancelCharge(e);
     this.emit('cannon',q,{sx:e.x,sy:e.y,team:e.team,race:e.race,dy:isBuilding(q)?18:units[q.kind].air?13:4},.65);
-    this.hit(q,this.cannonPower(e)*this.reduction(q));
+    this.hit(q,this.cannonPower(e)*(1-this.armorPenalty(e,q)));
     if(q.hp<=0)this.destroy(e,q);
   }
   cloak(spies,on){
@@ -2537,14 +2861,61 @@ class Match {
       if(!free&&!this.spend(b.team,NOVA_COST))return 'Для удара «Новы» нужно 150 кристаллов и 50 газа';
     }
     if(counter)b.capturedNova=false;
-    else b.cooldown=this.abilityCD(b,NOVA_RELOAD,NOVA_RELOAD);
+    else{
+      b.cooldown=this.abilityCD(b,NOVA_RELOAD,NOVA_RELOAD);
+      if(b.cooldown>.05)this.addHeat(b.team);   // В творческом режиме без перезарядки перегрева нет.
+    }
     this.s.strikes.push({from:b.id,id:target.id,team:b.team,x:target.x,y:target.y,at:this.s.time+NOVA_DELAY});
     this.notify('Внимание! Удар «Новы» через 3 с','alarm',target.team);
     return '';
   }
+  // Перегрев копится одинаково во всех штабах, а остывает каждый сам: охлаждение ставится на конкретный штаб.
+  addHeat(team){
+    for(const h of this.bases(team)){
+      h.heat=(h.heat||0)+HEAT.shot;
+      if(h.heat>HEAT.limit+1e-7)this.overheat(h);
+    }
+  }
+  overheat(h){
+    const amount=Math.min(h.hp-1,NOVA_DAMAGE*HEAT.burn*this.reduction(h));   // Добить штаб перегрев не может.
+    h.heat=HEAT.limit;
+    if(amount>0)h.hp-=amount;
+    h.lastHit=this.s.time;
+    this.emit('overheat',h,{team:h.team,amount:Math.round(amount)},1.5);
+    this.notify('Перегрев! Штаб потерял '+Math.round(amount)+' ОЗ','alarm',h.team);
+  }
+  // Самый горячий штаб стороны и то, каким он станет после следующего выстрела.
+  heatOf(team){return this.bases(team).reduce((v,h)=>Math.max(v,h.heat||0),0);}
+  willOverheat(team){return this.heatOf(team)+HEAT.shot>HEAT.limit+1e-7;}
+  // Защита от взрывов, лавы и разборки: там нет уровня оружия, поэтому броня действует как постоянная скидка.
   reduction(target){
-    const category=isBuilding(target)?'baseA':units[target.kind].air?'airA':'groundA';
-    return 1-.1*(this.s.tech[target.team][category]||0);
+    return 1-.1*this.armorLevel(target);
+  }
+  armorLevel(target){
+    return this.s.tech[target.team][isBuilding(target)?'baseA':units[target.kind].air?'airA':'groundA']||0;
+  }
+  // Турели растут вместе с «Бронёй зданий»: отдельного улучшения урона у них нет.
+  weaponLevel(e){
+    return this.s.tech[e.team][isBuilding(e)?'baseA':units[e.kind].air?'airD':'groundD']||0;
+  }
+  // Решает разница: броня 2 против оружия 1 — это −30%, броня 3 против 0 — −90%. При равенстве штрафа нет.
+  armorPenalty(e,target){
+    return clamp((this.armorLevel(target)-this.weaponLevel(e))*ARMOR_STEP,0,.9);
+  }
+  dice(){
+    let x=this.s.diceSeed=(this.s.diceSeed+0x6D2B79F5)>>>0;
+    x=Math.imul(x^(x>>>15),x|1);
+    x^=x+Math.imul(x^(x>>>7),x|61);
+    return ((x^(x>>>14))>>>0)/4294967296;
+  }
+  // Треугольное распределение на отрезке 0,6–1,6 с вершиной 0,8: среднее равно единице, баланс не сдвигается.
+  damageRoll(){
+    const v=this.dice(),span=DAMAGE_MAX-DAMAGE_MIN,left=DAMAGE_MODE-DAMAGE_MIN;
+    return v<left/span?DAMAGE_MIN+Math.sqrt(v*span*left):DAMAGE_MAX-Math.sqrt((1-v)*span*(DAMAGE_MAX-DAMAGE_MODE));
+  }
+  damageRange(e){
+    const power=this.attackPower(e);
+    return [Math.round(power*DAMAGE_MIN),Math.round(power*DAMAGE_MAX)];
   }
   hit(target,amount,ty=target.y){
     const absorbed=Math.min(amount,target.shield||0);
@@ -2577,6 +2948,10 @@ class Match {
   installGuards(dt){
     for(const b of this.buildings){
       if(b.kind!=='hq'||b.hp<=0||b.build||b.illusion)continue;
+      if(b.heat){
+        b.heat-=dt*(b.cooling?HEAT.cooled:HEAT.cool);
+        if(b.heat<=1e-7)delete b.heat;
+      }
       if(b.study?.key==='guard'){
         b.study.remaining-=dt;
         if(b.study.remaining>1e-7)continue;
@@ -2639,7 +3014,7 @@ class Match {
       this.emit('nova',victim,{team:s.team,race:b.race},1.85);
       const direct=guarded&&victim.race!==0?this.guardStrike(victim,b,damage):damage;
       for(const unit of this.all){
-        if(!isBuilding(unit)&&unit.hp>0&&!this.allied(unit.team,s.team)&&dist(unit,victim)<=NOVA_RADIUS){
+        if(!isBuilding(unit)&&unit.hp>0&&!unit.inside&&!this.allied(unit.team,s.team)&&dist(unit,victim)<=NOVA_RADIUS){
           this.hit(unit,this.blastDamage(unit,victim,s.team));
           if(unit.hp<=0)this.destroy(b,unit);
         }
@@ -2691,7 +3066,7 @@ class Match {
         const pct=isBuilding(enemy)?.35:.30;
         const gc=Math.round(cost[0]*pct),ga=Math.round(cost[1]*pct);
         if(gc>0||ga>0){
-          this.s.stock[e.team][0]+=gc;this.s.stock[e.team][1]+=ga;
+          this.gain(e.team,0,gc);this.gain(e.team,1,ga);
           if(!e.team||this.s.players){
             if(gc>0)this.emit('income',enemy,{team:e.team,res:0,amount:gc},.8);
             if(ga>0)this.emit('income',point(enemy.x+16,enemy.y-10),{team:e.team,res:1,amount:ga},.8);
@@ -2726,12 +3101,27 @@ class Match {
     }
     return baseDmg*mult*power*(isBuilding(e)?1:1+damage*.15);
   }
+  // Бот честно замечает, что его снаряды вязнут в броне, и подтягивает урон. Игрок видит подпись над целью.
+  resist(e,enemy,penalty){
+    const t=this.s.time,brain=this.botBrain(e.team);
+    if(brain)(brain.dull||(brain.dull={}))[units[e.kind].air?'airD':'groundD']=t;
+    if(t<(this.resisted.get(enemy.id)||0))return;
+    this.resisted.set(enemy.id,t+1.1);
+    if(this.resisted.size>400)this.resisted.clear();
+    this.emit('resist',enemy,{amount:Math.round(penalty*100),r:units[enemy.kind].r},.8);
+  }
+  botBrain(team){
+    if(!this.s.players)return team===1?this.s.bot||null:null;
+    return this.s.bots?.[team]!==undefined?this.s.botsBrain?.[team]||null:null;
+  }
   shoot(e,enemy){
     const a=stats(e.kind,e.race);
     e.cooldown=a.reload;
     if(!isBuilding(e))e.dir=heading(e,enemy);
     const heavy=e.kind==='tank'||e.kind==='cruiser'||e.buff==='burst';
-    let amount=this.attackPower(e)*this.reduction(enemy);
+    const penalty=this.armorPenalty(e,enemy);
+    let amount=this.attackPower(e)*this.damageRoll()*(1-penalty);
+    if(penalty)this.resist(e,enemy,penalty);
     // Plasma amplifies only the portion spent on a personal shield.
     // Any damage left after breaking it hits the hull at normal strength.
     const plasma=a.shieldBonus&&enemy.shield>0;
@@ -2753,8 +3143,8 @@ class Match {
       const acc=this.s.plunderFrac[e.team]||(this.s.plunderFrac[e.team]=[0,0]);
       acc[0]+=cost[0]*.5*ratio;acc[1]+=cost[1]*.5*ratio;
       const gc=Math.floor(acc[0]),ga=Math.floor(acc[1]);
-      if(gc>0){acc[0]-=gc;this.s.stock[e.team][0]+=gc;if(!e.team||this.s.players)this.emit('income',enemy,{team:e.team,res:0,amount:gc},.72);}
-      if(ga>0){acc[1]-=ga;this.s.stock[e.team][1]+=ga;if(!e.team||this.s.players)this.emit('income',point(enemy.x+14,enemy.y-10),{team:e.team,res:1,amount:ga},.72);}
+      if(gc>0){acc[0]-=gc;this.gain(e.team,0,gc);if(!e.team||this.s.players)this.emit('income',enemy,{team:e.team,res:0,amount:gc},.72);}
+      if(ga>0){acc[1]-=ga;this.gain(e.team,1,ga);if(!e.team||this.s.players)this.emit('income',point(enemy.x+14,enemy.y-10),{team:e.team,res:1,amount:ga},.72);}
     }
     if(!isBuilding(enemy)&&e.race===2&&e.kind==='scout')enemy.slowUntil=this.s.time+3;
     if(!this.allied(e.team,enemy.team)&&(isBuilding(enemy)||enemy.kind==='drone')){
@@ -2776,7 +3166,7 @@ class Match {
     // Если союзного юнита атакуют в пределах видимости других своих свободных боевых машин поблизости — они приходят на помощь.
     if(!isBuilding(enemy)&&!enemy.illusion&&!this.allied(e.team,enemy.team)&&enemy.hp>0){
       const canSeeAttacker=!this.hidden(e,enemy.team);
-      for(const ally of this.all){
+      for(const ally of this.near(enemy,300)){
         if(ally===enemy||!this.allied(ally.team,enemy.team)||ally.hp<=0||!units[ally.kind].damage||isBuilding(ally)||ally.illusion||ally.parent)continue;
         if(ally.cloaked||ally.buried||ally.fearUntil>this.s.time||ally.charge||ally.holdAssistUntil>this.s.time)continue;
         if(ally.order!=='idle'||ally.goal||ally.patrol||ally.cast||ally.target)continue;
@@ -2821,19 +3211,23 @@ class Match {
     const leashOrigin=e.order==='idle'&&!e.goal?e.returnPos:null;
     const maxChase=Math.max(a.range+110,190);
     if(target&&leashOrigin&&dist(target,leashOrigin)>maxChase){target=null;e.target=0;e.repath=0;}
-    if(!target||this.hidden(target,e.team)||target.hp<=0||e.order!=='focus'&&dist(e,target)-units[target.kind].r>reach+(fixed?0:8)){
+    const scout=this.motion(e);
+    if(!target&&!e.target&&this.s.time<scout.scanAt){
+      // Никого рядом не было: повторно осматриваемся пять раз в секунду, а не на каждом шаге.
+    }else if(!target||this.hidden(target,e.team)||target.hp<=0||e.order!=='focus'&&dist(e,target)-units[target.kind].r>reach+(fixed?0:8)){
+      scout.scanAt=this.s.time+.18+e.id%5*.01;
       const tac=this.tactics(e.team);
       const strongUnit=['cruiser','tank','healer','wing','tower'].includes(e.kind);
       const claims=tac.fire!=='auto'?new Map():null;
       if(claims){
-        for(const u of this.all)if(u!==e&&u.team===e.team&&u.hp>0&&u.target&&dist(u,e)<=reach+180){
+        for(const u of this.near(e,reach+180))if(u!==e&&u.team===e.team&&u.target&&dist(u,e)<=reach+180){
           claims.set(u.target,(claims.get(u.target)||0)+1);
         }
       }
       target=null;
       let best=Infinity;
-      for(const other of this.all){
-        if(this.allied(other.team,e.team)||other.hp<=0||(other.infection&&this.allied(other.infection.team,e.team)))continue;
+      for(const other of this.near(e,reach+56)){
+        if(this.allied(other.team,e.team)||(other.infection&&this.allied(other.infection.team,e.team)))continue;
         if(Math.abs(other.x-e.x)>reach+52||Math.abs(other.y-e.y)>reach+52)continue;
         const d=dist(e,other)-units[other.kind].r;
         if(d>reach||this.hidden(other,e.team))continue;
@@ -2870,39 +3264,40 @@ class Match {
   }
   separate(){
     const arr=this.all;
-    const isBusyWorker=e=>e.kind==='drone'&&(e.order==='gather'||e.constructing||e.repair||e.cast);
     const isPlanted=e=>Boolean(e.charge||e.constructing||e.dismantle||e.converting||e.order==='hold'||(!e.moving&&e.target));
-    for(let i=0;i<arr.length;i++){
-      const a=arr[i], s=units[a.kind];
-      if(s.building||a.buried)continue;
+    for(const a of arr){
+      const s=units[a.kind];
+      if(s.building||a.buried||a.inside||a.hp<=0)continue;
       const aWork=isBusyWorker(a);
-      for(let j=i+1;j<arr.length;j++){
-        const b=arr[j], t=units[b.kind];
-        if(t.building||b.buried||!!s.air!==!!t.air||a.team!==b.team&&(a.cloaked||b.cloaked))continue;
+      for(const b of this.near(a,s.r+34)){
+        if(b.id<=a.id)continue;
+        const t=units[b.kind];
+        if(t.building||b.buried||b.inside||!!s.air!==!!t.air||a.team!==b.team&&(a.cloaked||b.cloaked))continue;
         const bWork=isBusyWorker(b);
-        // Работающие союзные дроны свободно разъезжаются друг с другом на маршрутах добычи и стройки (как в StarCraft II).
-        const softWorkers=a.team===b.team&&a.kind==='drone'&&b.kind==='drone'&&(aWork||bWork);
+        // Работающие дроны свободно разъезжаются друг с другом и не толкают свою армию.
+        const softWorkers=a.team===b.team&&(aWork||bWork);
+        if(softWorkers&&a.kind!==b.kind)continue;
         const r=softWorkers?(s.r+t.r)*.55:(s.r+t.r+1);
         if(Math.abs(a.x-b.x)>r||Math.abs(a.y-b.y)>r)continue;
         let dx=a.x-b.x, dy=(a.y-b.y)/YS, d=Math.hypot(dx,dy);
         if(d>=r)continue;
         if(d<.001){const ang=((a.id*1.7+b.id*2.3)%TAU);dx=Math.cos(ang)*.2;dy=Math.sin(ang)*.2;d=.2;}
         const nx=dx/d, ny=dy/d;
-        const overlap=r-d;
-        const push=overlap*(softWorkers?.14:.34);
-        // Боковое правостороннее скольжение при лобовом столкновении движущихся юнитов — полностью исключает вечные «затыки».
-        const slide=(!softWorkers&&(a.moving||b.moving))?overlap*.26:0;
-        const tx=-ny, ty=nx;
+        // Расталкиваем строго друг от друга. Боковой сдвиг выбирает сам ходок в walk(), иначе пара крутится вечно.
+        const push=(r-d)*(softWorkers?.14:.4);
         // Стоящий свободный юнит уступает дорогу движущемуся, а стреляющий/заряжающий остаётся на месте.
         let wa=.5, wb=.5;
         if(a.moving&&!b.moving){wa=isPlanted(b)?.85:.32; wb=1-wa;}
         else if(!a.moving&&b.moving){wb=isPlanted(a)?.85:.32; wa=1-wb;}
-        const moves=[[a,wa,1],[b,wb,-1]];
-        for(const [e,w,k] of moves){
+        for(const [e,w,k] of [[a,wa,1],[b,wb,-1]]){
           if(e.charge||w<=0)continue;
-          const mx=k*(nx*push+tx*slide)*w, my=k*(ny*push+ty*slide)*YS*w;
-          const p=point(clamp(e.x+mx,15,W-15),clamp(e.y+my,15,H-15));
-          if(s.air||!this.nav.mask[gridIndex(p)]){e.x=p.x;e.y=p.y;}
+          const mx=k*nx*push*w,my=k*ny*push*YS*w;
+          // У стены сдвигаемся вдоль неё: иначе зажатый юнит не поддаётся вовсе.
+          for(const [sx,sy] of [[mx,my],[mx,0],[0,my]]){
+            const p=point(clamp(e.x+sx,15,W-15),clamp(e.y+sy,15,H-15));
+            if(!s.air&&this.nav.mask[gridIndex(p)])continue;
+            e.x=p.x;e.y=p.y;break;
+          }
         }
       }
     }
@@ -2919,18 +3314,21 @@ class Match {
       if(!this.orderBuild(bt,worker,kind,p))return true;
     }
     // Запасной радиальный поиск (важно для позиции «Север» и тесных углов, где часть шаблонных точек у края карты).
-    for(const rad of [104,142,180,214])for(let i=0;i<12;i++){
-      const ang=i*TAU/12;
-      const p=point(clamp(at.x+rad*Math.cos(ang),76,W-76),clamp(at.y+rad*YS*Math.sin(ang),76,H-76));
-      if(!this.orderBuild(bt,worker,kind,p))return true;
+    // Вокруг штаба всё занято: расширяем застройку от остальных своих зданий, ближние к штабу первыми.
+    const anchors=[at,...this.buildings.filter(b=>b.team===bt&&!b.build&&!b.illusion&&b.hp>0&&dist(b,at)<520&&dist(b,at)>10)
+      .sort((a,b)=>dist(a,at)-dist(b,at))];
+    for(const from of anchors)for(const rad of [units[kind].r+62,112,142,180,214])for(let i=0;i<12;i++){
+      const ang=(i+(rad%2)*.5)*TAU/12;
+      const p=point(clamp(from.x+rad*Math.cos(ang),76,W-76),clamp(from.y+rad*YS*Math.sin(ang),76,H-76));
+      if(!this.siteError(bt,kind,p,worker.id)&&!this.orderBuild(bt,worker,kind,p))return true;
     }
     return false;
   }
-  botExpand(bt,brain,workers,base){
+  botExpand(bt,brain,workers,base,bases=[base]){
     const t=this.s.time;
     if(!brain.site){
       const knownHQs=this.buildings.filter(b=>!this.allied(b.team,bt)&&b.kind==='hq'&&!b.illusion&&b.hp>0&&this.baseKnown(b,bt));
-      const node=ore.filter(o=>!o.type&&dist(o,base)>310&&knownHQs.every(eh=>dist(o,base)<dist(o,eh))&&
+      const node=ore.filter(o=>!o.type&&this.oreRemaining(o.i)>600&&bases.every(b=>dist(o,b)>310)&&knownHQs.every(eh=>dist(o,base)<dist(o,eh))&&
         !this.nav.mask[gridIndex(o)]&&!lakeAt(o.x,o.y,35,'lava')).sort((a,b)=>dist(a,base)-dist(b,base))[0];
       const worker=node&&workers.find(e=>!e.repair&&!e.hypnosis&&ore[e.mine]?.type===0);
       if(!worker)return;
@@ -3117,7 +3515,7 @@ class Match {
       Math.min(topTarget.kind==='hq'&&topHpRatio<.85?2:1,Math.max(0,unionDrones.length-1));
     if(activeRepairers.length>=maxRepairers){
       // Если штаб критически повреждён, перенаправляем ремонтника с второстепенного объекта на штаб.
-      if(topTarget.kind==='hq'&&topHpRatio<.7&&!activeRepairers.some(d=>d.repair===topTarget.id)){
+      if(topTarget.kind==='hq'&&topHpRatio<.7&&!activeRepairers.some(d=>d.patient===topTarget.id)){
         this.orderRepair(activeRepairers[0],topTarget,null);
       }
       return;
@@ -3129,37 +3527,122 @@ class Match {
       this.orderRepair(candidates[i],topTarget,null);
     }
   }
+  // Сколько дронов держать на станции: внутрь входит один, остальные успевают отвезти груз и вернуться.
+  gasCrew(st){
+    const h=this.hq(st.team,st);
+    if(!h)return 1;
+    const road=Math.max(0,dist(h,st)-74-units.gas.r-12)/units.drone.speed;
+    return clamp(Math.ceil((GAS_TIME+2*road)/GAS_TIME),1,GAS_CREW);
+  }
+  // На что бот копит: следующая ступень исследования «Новы» или само орудие.
+  botNovaPlan(bt,l,brain,own,army,danger){
+    const t=this.s.time,tier=this.novaTier(bt);
+    // Одинокий разведчик у ворот планов не отменяет: важен перевес нападающих.
+    if(!l||danger&&brain.pressure>.55||t<(brain.novaAt||0)||army.length<[0,6,8,9][l])return null;
+    if(this.novaCount(bt)<tier){
+      if(own.some(d=>d.cast?.type==='buildSite'&&d.cast.kind==='nova'))return null;
+      return {build:true,cost:units.nova.cost};
+    }
+    if(tier>=l||t<[0,250,170,130][l]+tier*[0,0,110,80][l])return null;
+    if(!own.some(b=>b.kind==='lab'&&!b.build)||own.some(b=>b.study?.key==='nova'))return null;
+    return {cost:NOVA_TIERS[tier].cost};
+  }
+  // Что качать в штабе: сначала отстающее, с поправкой на состав армии и на то, вязнут ли свои снаряды в чужой броне.
+  botUpgradeOrder(bt,brain,army){
+    const t=this.s.time,tech=this.s.tech[bt];
+    const air=army.length?army.filter(u=>units[u.kind].air).length/army.length:.3;
+    const novaSeen=Object.values(brain.intel||{}).some(r=>r.hasNova);
+    const rank=key=>{
+      let v=tech[key]||0;
+      if(key==='groundD'||key==='groundA')v-=(1-air)*.9;
+      if(key==='airD'||key==='airA')v-=air*.9;
+      if(key==='baseA')v+=novaSeen?-.5:.25;
+      if(brain.dull?.[key]>t-75)v-=1.1;
+      return v;
+    };
+    return Object.keys(researchTypes).sort((a,b)=>rank(a)-rank(b));
+  }
+  // Удары «Новы»: выбираем цель, не палим в уже поражённую и не сжигаем свои штабы вторым залпом без нужды.
+  botStrike(bt,l,brain,own,seen,knownHQs){
+    const t=this.s.time,guns=own.filter(e=>!e.build&&(e.kind==='nova'&&!e.cooldown||e.kind==='hq'&&e.capturedNova));
+    if(!guns.length)return;
+    const worth={hq:100,nova:88,factory:46,lab:42,gas:36,tower:30,relay:26};
+    const marks=seen.filter(b=>isBuilding(b)&&!b.illusion&&!this.s.strikes.some(q=>q.id===b.id)).map(b=>{
+      const hit=this.blastDamage(b,b,bt),kill=hit>=b.hp;
+      // Сильный выстрел по почти разрушенному зданию расточителен, если это не последний удар по штабу.
+      const waste=kill&&b.kind!=='hq'&&b.hp<hit*.3?30:0;
+      return {b,hit,kill,v:worth[b.kind]+(kill?b.kind==='hq'?160:45:0)+(1-b.hp/this.maxHP(b))*25-waste};
+    }).sort((p,q)=>q.v-p.v);
+    for(const gun of guns){
+      const mark=marks.shift();
+      if(!mark){
+        // Орудие заряжено, а цели не видно: отправляем разведчика подсветить известный штаб.
+        const hq=knownHQs.slice().sort((p,q)=>dist(gun,p)-dist(gun,q))[0];
+        if(!hq||t<(brain.spotAt||0))return;
+        const free=own.filter(u=>['spy','wing','scout'].includes(u.kind)&&!u.target&&!u.buried&&!(u.fearUntil>t)&&!u.parent);
+        const eye=free.sort((p,q)=>Number(q.kind==='spy')-Number(p.kind==='spy')||Number(q.kind==='wing')-Number(p.kind==='wing')||dist(p,hq)-dist(q,hq))[0];
+        if(!eye)return;
+        const a=Math.atan2((eye.y-hq.y)/YS,eye.x-hq.x),r=stats(eye.kind,eye.race).vision-35;
+        if(eye.kind==='spy'&&eye.energy>=45&&!eye.cloaked)this.cloak([eye],true);
+        const post=point(clamp(hq.x+r*Math.cos(a),40,W-40),clamp(hq.y+r*Math.sin(a)*YS,40,H-40));
+        this.set(eye,'move',units[eye.kind].air?post:this.nav.free(post,eye)||post);
+        if(!brain.scouts.includes(eye.id))brain.scouts.push(eye.id);
+        brain.spotAt=t+24;
+        return;
+      }
+      if(gun.kind==='nova'&&this.willOverheat(bt)){
+        // Перегрев снимет 20% урона «Новы» с каждого неостывшего штаба. Идём на это только ради решающего удара.
+        const last=mark.b.kind==='hq'&&this.bases(mark.b.team).length===1;
+        const sturdy=this.bases(bt).every(h=>h.hp>this.maxHP(h)*.5);
+        if(!(mark.kill&&last)&&!(l>=3&&last&&sturdy&&mark.b.hp<=mark.hit*2))return;
+      }
+      this.launch(gun,mark.b);
+    }
+  }
   botEconomy(bt,l,brain,own,army,danger){
-    const s=this.s,t=s.time,money=s.stock[bt];
+    const s=this.s,t=s.time;
     const bases=this.bases(bt),home=bases[0],workers=own.filter(e=>e.kind==='drone');
-    if(!home||!money)return;
-    const count=k=>own.filter(e=>e.kind===k).length;
+    if(!home||!s.stock[bt])return;
+    // Деньги под уже заказанную стройку отложены: иначе дрон доедет, а платить нечем.
+    const sites=workers.filter(d=>d.cast?.type==='buildSite').map(d=>d.cast.kind);
+    const money=[0,1].map(i=>s.stock[bt][i]-sites.reduce((n,k)=>n+units[k].cost[i],0));
+    const pay=(c,g=0)=>{money[0]-=c;money[1]-=g;};
+    const ordered=k=>sites.filter(q=>q===k).length;
+    const count=k=>own.filter(e=>e.kind===k).length+ordered(k);
     const factories=own.filter(e=>e.kind==='factory');
     const {used,cap}=this.supply(bt);
     // 1) Обслуживание/ремонт зданий Союза дронами бота.
-    this.botUnionMaintenance(bt,own,workers,money,danger);
+    this.botUnionMaintenance(bt,own,workers,s.stock[bt],danger);
     // 2) Распределение свободных дронов: поддерживаем добычу кристаллов и газа (только при наличии готовой газовой станции).
     const readyGas=own.filter(b=>b.kind==='gas'&&!b.build&&!b.illusion&&Number.isInteger(b.gasNode)&&this.oreRemaining(b.gasNode)>0);
+    const gasSeats=Math.min(readyGas.reduce((n,st)=>n+(l>1?this.gasCrew(st):Math.min(2,this.gasCrew(st))),0),Math.max(1,Math.floor((workers.length+1)/(money[0]>900?2:3))));
+    const onGas=workers.filter(u=>u.order==='gather'&&ore[u.mine]?.type===1);
+    // Лишний дрон в очереди у станции полезнее на кристаллах.
+    if(onGas.length>gasSeats){
+      const spare=onGas.find(d=>this.gasWaiting(d));
+      if(spare)this.set(spare,'idle');
+    }
     for(const d of workers){
       if(d.repair||d.goal||d.order==='gather'||d.cast||d.constructing||d.converting)continue;
       const gasMiners=workers.filter(u=>u!==d&&ore[u.mine]?.type===1).length;
-      const wantGas=readyGas.length>0&&workers.length>=3&&gasMiners<Math.min(readyGas.length*2,Math.max(1,Math.floor((workers.length+1)/3)));
+      const wantGas=readyGas.length>0&&workers.length>=3&&gasMiners<gasSeats;
       const pool=ore.filter(o=>o.type===Number(wantGas)&&this.oreRemaining(o.i)>0&&(o.type===0||this.canHarvestGas(bt,o.i)));
       const fallback=pool.length?pool:ore.filter(o=>this.oreRemaining(o.i)>0&&(o.type===0||this.canHarvestGas(bt,o.i)));
       const nearest=fallback.sort((a,b)=>dist(a,d)+workers.filter(w=>w.mine===a.i).length*42-(dist(b,d)+workers.filter(w=>w.mine===b.i).length*42))[0];
       if(nearest)this.gather(d,nearest.i);
     }
     // 3) Дозаказ дронов ИДЁТ ПЕРВЫМ, чтобы при потере дронов бот восстанавливал экономику, а не сливал последние кристаллы.
-    const desiredDrones=[4,8,11,12][l]+2*(bases.length-1);
+    // Дрон Союза занят стройкой до конца, поэтому этой расе нужны запасные руки.
+    const desiredDrones=[4,8,11,12][l]+2*(bases.length-1)+2*Math.max(0,readyGas.length-1)+(s.races[bt]===0?[0,1,3,3][l]:0);
     for(const b of bases){
       if(b.queue.length||workers.length+bases.filter(u=>u.queue.length).length>=desiredDrones)continue;
       const gasCnt=workers.filter(u=>ore[u.mine]?.type===1).length;
-      const needGas=readyGas.length>0&&workers.length>=2&&gasCnt<Math.min(readyGas.length*2,Math.max(1,Math.floor((workers.length+1)/3)));
+      const needGas=readyGas.length>0&&workers.length>=2&&gasCnt<gasSeats;
       const cost=o=>dist(b,o)+workers.filter(d=>d.mine===o.i).length*48;
       let node=ore.filter(o=>o.type===Number(needGas)&&this.oreRemaining(o.i)>0&&(o.type===0||this.canHarvestGas(bt,o.i))&&dist(b,o)<260).sort((a,b2)=>cost(a)-cost(b2))[0];
       if(!node)node=ore.filter(o=>this.oreRemaining(o.i)>0&&(o.type===0||this.canHarvestGas(bt,o.i))&&dist(b,o)<320).sort((a,b2)=>cost(a)-cost(b2))[0];
       b.rally=node?{x:node.x,y:node.y,node:node.i}:null;
-      this.produce(b,'drone');
+      if(!this.produce(b,'drone'))pay(...units.drone.cost);
     }
     // Если у бота выбили почти всех дронов — он резервирует кристаллы на новых рабочих (производство армии замедляется/встаёт!).
     const queuedDrones=bases.reduce((acc,b)=>acc+b.queue.filter(k=>k==='drone').length,0);
@@ -3167,25 +3650,35 @@ class Match {
     const droneReserve=totalWorkers<2?100:totalWorkers<4?50:0;
     const spendable=()=>money[0]>=(danger?240:130)+droneReserve;
     // Постройка газовой станции на ближайшем свободном гейзере у своих баз (как в StarCraft).
-    const gasInFlight=workers.some(d=>d.cast?.type==='buildSite'&&d.cast.kind==='gas');
-    const gasStations=own.filter(b=>b.kind==='gas'&&!b.illusion);
-    if(!gasInFlight&&workers.length>=3&&gasStations.length<bases.length&&money[0]>=stats('gas',s.races[bt]).cost[0]+droneReserve){
-      const freeGeyser=ore.filter(o=>o.type===1&&this.oreRemaining(o.i)>0&&!this.gasStationOn(o.i)&&bases.some(b=>dist(o,b)<340))
-        .sort((a,b2)=>Math.min(...bases.map(b=>dist(a,b)))-Math.min(...bases.map(b=>dist(b2,b))))[0];
+    const gasStations=own.filter(b=>b.kind==='gas'&&!b.illusion&&this.oreRemaining(b.gasNode)>0);
+    // Кристаллы копятся, а газа нет: ставим ещё станцию, пусть и подальше, но не ближе к врагу, чем к себе.
+    const thirsty=l>0&&(!danger||brain.pressure<.4)&&money[0]>420&&money[1]<140&&t>100;
+    const wantStations=Math.min([1,2,4,5][l],bases.length+(thirsty?1+Number(money[0]>1000):0));
+    if(!ordered('gas')&&workers.length>=3&&gasStations.length<wantStations&&money[0]>=stats('gas',s.races[bt]).cost[0]+droneReserve){
+      const known=this.buildings.filter(b=>!this.allied(b.team,bt)&&b.kind==='hq'&&!b.illusion&&b.hp>0&&this.baseKnown(b,bt));
+      const road=o=>Math.min(...bases.map(b=>dist(o,b)));
+      const freeGeyser=ore.filter(o=>o.type===1&&this.oreRemaining(o.i)>0&&!this.gasStationOn(o.i)&&!this.nav.mask[gridIndex(o)]&&
+        road(o)<(thirsty?620:340)&&known.every(q=>dist(o,q)>road(o)+120)&&!(brain.lostGas?.[o.i]>t))
+        .sort((a,b2)=>road(a)-road(b2))[0];
       if(freeGeyser){
         const builder=workers.find(d=>!d.repair&&!d.cast&&!d.constructing&&!d.converting&&!(d.fearUntil>t));
-        if(builder)this.orderBuild(bt,builder,'gas',point(freeGeyser.x,freeGeyser.y));
+        if(builder&&!this.orderBuild(bt,builder,'gas',point(freeGeyser.x,freeGeyser.y))){sites.push('gas');pay(...units.gas.cost);}
       }
     }
-    const placing=(k,spots)=>this.botBuild(bt,k,spots,home);
-    if(!factories.length&&money[0]>=stats('factory',s.races[bt]).cost[0]+(totalWorkers===0?50:0)){
+    const placing=(k,spots,at=home)=>{
+      const [c,g]=units[k].cost;
+      if(money[0]<c||money[1]<g||!this.botBuild(bt,k,spots,at))return false;
+      sites.push(k);pay(c,g);
+      return true;
+    };
+    if(!factories.length&&!ordered('factory')&&money[0]>=stats('factory',s.races[bt]).cost[0]+(totalWorkers===0?50:0)){
       placing('factory',[[393,643],[375,820],[220,550],[456,520],[520,644]]);
     }
     const towers=own.filter(e=>e.kind==='tower'&&dist(e,home)<340);
-    if(l&&towers.length<[1,2,3,t<65?3:4][l]&&(!towers.length||spendable())){
+    if(l&&towers.length+ordered('tower')<[1,2,3,t<65?3:4][l]&&(!towers.length||spendable())){
       placing('tower',[[456,710],[478,552],[350,575],[537,665],[266,551],[405,505],[561,606]]);
     }
-    if(used+(l>=2?6:3)>cap&&cap<[32,40,56,64][l]&&!own.some(e=>e.kind==='relay'&&e.build)&&money[0]>=stats('relay',s.races[bt]).cost[0]+droneReserve){
+    if(used+(l>=2?6:3)>cap&&cap<[32,40,56,64][l]&&!ordered('relay')&&!own.some(e=>e.kind==='relay'&&e.build)&&money[0]>=stats('relay',s.races[bt]).cost[0]+droneReserve){
       placing('relay',[[275,775],[370,765],[221,552],[310,852],[156,824],[422,853],[570,689],[120,760]]);
     }
     // Постройка расовой лаборатории (Лаборатория / Святилище / Эволютариум), чтобы бот честно открывал умения расы.
@@ -3193,29 +3686,41 @@ class Match {
       placing('lab',[[235,555],[468,540],[330,835],[180,795],[510,695]]);
     }
     const labs=own.filter(e=>e.kind==='lab'&&!e.build&&!e.study);
-    if(labs.length&&money[0]>=120+droneReserve){
+    // Программа «Нова»: копим на ступень или орудие, не останавливая производство первой линии.
+    let plan=this.botNovaPlan(bt,l,brain,own,army,danger);
+    if(plan){
+      brain.planAt=brain.planAt||t;
+      if(money[0]>=plan.cost[0]+droneReserve&&money[1]>=plan.cost[1]){
+        const done=plan.build?placing('nova',[[160,824],[230,854],[428,478],[385,829],[533,643]]):labs.length&&!this.labResearch(labs[0],'nova');
+        if(done){if(!plan.build){labs.shift();pay(...plan.cost);}plan=null;brain.planAt=0;}
+      }else if(t-brain.planAt>170){plan=null;brain.planAt=0;brain.novaAt=t+70;}   // Не выходит накопить: вернёмся позже.
+    }else brain.planAt=0;
+    const keep=plan?plan.cost:[0,0];
+    const spare=(c,g=0)=>money[0]-c>=keep[0]*.8+droneReserve&&money[1]-g>=keep[1]*.8;
+    if(labs.length&&spare(120)){
       const race=s.races[bt];
       const priority=race===0?['sk_fear','sk_cannon','sk_dismantle','sk_convert','sk_jam','sk_radar']:
         race===1?['sk_siphon','sk_pulse','sk_field','sk_hypno','sk_illusion','sk_radar']:
         ['sk_plunder','sk_blood','sk_infect','sk_burrow','sk_sense'];
       const list=LAB_TECHS[race]||[];
-      const ordered=[...priority.map(k=>list.find(it=>it.key===k)).filter(Boolean),...list.filter(it=>!priority.includes(it.key))];
-      for(const lb of labs)for(const item of ordered)if(!this.labResearch(lb,item.key))break;
+      const wish=[...priority.map(k=>list.find(it=>it.key===k)).filter(Boolean),...list.filter(it=>!priority.includes(it.key))];
+      for(const lb of labs)for(const item of wish)if(spare(...item.cost)&&!this.labResearch(lb,item.key)){pay(...item.cost);break;}
     }
-    if(l&&factories.length<2&&t>[0,104,54,38][l]&&army.length>=5&&spendable()){
+    if(l&&!plan&&factories.length+ordered('factory')<(l>=2&&money[0]>1100?3:2)&&t>[0,104,54,38][l]&&army.length>=5&&spendable()){
       placing('factory',[[379,836],[476,480],[195,839],[400,524],[536,650]]);
     }
-    if(l&&t>=(brain.expand||[0,155,99,78][l])&&count('hq')===1&&
+    const richBase=l>=2&&count('hq')===2&&money[0]>=700&&t>210&&army.length>=8;
+    if(l&&t>=(brain.expand||[0,155,99,78][l])&&(count('hq')===1||richBase||brain.site&&count('hq')<3)&&
        (brain.site||(!danger&&money[0]>=(s.area>1?130:305)&&workers.length>=6))){
-      this.botExpand(bt,brain,workers,home);
+      this.botExpand(bt,brain,workers,home,bases);
       if(brain.site&&!danger&&army.length>=9&&money[0]<300)return;
     }
-    if(bases.length===2&&!own.some(b=>b.kind==='tower'&&dist(b,bases[1])<205)&&spendable())
-      this.botBuild(bt,'tower',[[395,653],[305,595],[281,788],[168,659]],bases[1]);
+    if(bases.length===2&&!ordered('tower')&&!own.some(b=>b.kind==='tower'&&dist(b,bases[1])<205)&&spendable())
+      placing('tower',[[395,653],[305,595],[281,788],[168,659]],bases[1]);
     const readyForShip=l>=2&&t>115&&!danger&&!count('cruiser')&&army.length>=15&&
       !factories.some(b=>b.queue.includes('cruiser'))&&cap-used>=8;
     if(readyForShip&&money[0]<stats('cruiser',s.races[bt]).cost[0])return;
-    const limit=[6,12,19,24][l];
+    const limit=[6,12,22,30][l];
     // Заводы не могут тратить резерв кристаллов, отложенный на восстановление убитых дронов.
     if(money[0]>droneReserve+(danger&&totalWorkers===0?0:25)){
       for(const f of factories){
@@ -3226,24 +3731,36 @@ class Match {
           else if(l>=1&&!count('spy')&&t>42)k='spy';
           else if(army.length>=6&&!count('healer'))k='healer';
         }
-        const unitCost=stats(k,f.race).cost;
-        if(money[0]-unitCost[0]>=droneReserve&&!this.produce(f,k)){
-          brain.cycle++;
-        }else if((money[1]<30||l===0||danger&&army.length<4)&&money[0]-stats('scout',f.race).cost[0]>=droneReserve&&!this.produce(f,'scout')){
-          brain.cycle++;
+        // Пока копим на «Нову», армию держим в строю, но газ и кристаллы зря не тратим.
+        const core=army.length<[0,8,11,13][l];
+        let unitCost=stats(k,f.race).cost;
+        if(plan&&!spare(...unitCost)){
+          if(!core)continue;
+          k='scout';unitCost=stats(k,f.race).cost;
+        }
+        if(money[0]-unitCost[0]>=droneReserve&&money[1]>=unitCost[1]&&!this.produce(f,k)){
+          brain.cycle++;pay(...unitCost);
+        }else if((money[1]<unitCost[1]&&money[0]>200||money[1]<30||l===0||danger&&army.length<4)&&money[0]-stats('scout',f.race).cost[0]>=droneReserve&&!this.produce(f,'scout')){
+          // На тяжёлую машину не хватает газа, зато кристаллы есть: не простаиваем.
+          brain.cycle++;pay(...stats('scout',f.race).cost);
         }
       }
     }
-    if(l&&army.length>=6&&t>=[Infinity,170,115,95][l]&&money[0]>=GUARD.cost[0]+125+droneReserve){
+    if(l&&army.length>=6&&t>=[Infinity,170,115,95][l]&&spare(GUARD.cost[0]+125,GUARD.cost[1])){
       const exposed=bases.find(b=>!b.guard&&!b.study);
-      if(exposed)this.research(exposed,'guard');
+      if(exposed&&!this.research(exposed,'guard'))pay(...GUARD.cost);
     }
-    if(l&&t>126&&!count('nova')&&!danger&&money[0]>=650+droneReserve)
-      placing('nova',[[160,824],[230,854],[428,478],[385,829],[533,643]]);
+    // С двумя орудиями залпы перегревают штабы: каждому нужно своё охлаждение.
+    if(l&&this.novaCount(bt)>=2){
+      const hot=bases.find(b=>!b.cooling&&!b.study);
+      if(hot&&money[0]>=COOLING.cost[0]+droneReserve&&money[1]>=COOLING.cost[1]&&!this.research(hot,'cooling'))pay(...COOLING.cost);
+    }
     if(l&&t>[0,66,32,25][l]&&army.length>=5&&spendable()){
-      const keys=['groundD','groundA','airD','airA','baseA'];
-      keys.sort((a,b)=>(s.tech[bt][a]||0)-(s.tech[bt][b]||0));
-      for(const b of bases)if(!b.study)for(const key of keys)if(!this.research(b,key))break;
+      const keys=this.botUpgradeOrder(bt,brain,army);
+      for(const b of bases)if(!b.study)for(const key of keys){
+        const {cost}=this.researchInfo(bt,key);
+        if(spare(...cost)&&!this.research(b,key)){pay(...cost);break;}
+      }
     }
   }
   botTactics(bt,l,own,army,seen){
@@ -3298,8 +3815,8 @@ class Match {
       if(e.kind==='cruiser'&&e.race===1&&e.queue.length<2)this.produce(e,'escort');
       // Шпион Хитар: Закопаться при просадке ОЗ и выкопаться после регенерации.
       if(e.kind==='spy'&&e.race===2&&this.hasSkill(bt,'burrow',2)){
-        if(!e.buried&&e.hp<this.maxHP(e)*.48&&threats.some(u=>dist(u,e)<190)){this.burrow([e]);continue;}
-        if(e.buried&&e.hp>=this.maxHP(e)*.92&&!threats.some(u=>dist(u,e)<120)){this.burrow([e]);continue;}
+        if(!e.buried&&e.hp<this.maxHP(e)*.48&&threats.some(u=>dist(u,e)<190)){this.burrow([e],true);continue;}
+        if(e.buried&&e.hp>=this.maxHP(e)*.92&&!threats.some(u=>dist(u,e)<120)){this.burrow([e],false);continue;}
       }
       // Активные способности шпионов (Помехи / Гипноз / Иллюзия / Заражение) и дрона Союза (Переделка) — только если изучены в лаборатории!
       if(!e.skillCD&&!e.buried&&((e.kind==='spy'&&e.energy>=40)||(e.kind==='drone'&&!e.race&&l>=1&&!e.repair&&!e.constructing))){
@@ -3307,18 +3824,15 @@ class Match {
         if(this.hasSkill(bt,key,e.race)){
           const pool=key==='jam'?seen.filter(b=>!this.allied(b.team,bt)&&(isArmy(b)||b.kind==='tower')):
             seen.filter(b=>!this.allied(b.team,bt)&&(b.kind==='drone'||b.kind==='scout'));
-          const q=pool.find(b=>!(b.jammedUntil>t)&&this.canAim(e,b,key)&&dist(e,b)<=skills[key].range+35);
+          // «Переделка» платная и отрывает дрона от работы: пускаем её в ход на танки или при свободных деньгах.
+          const worth=key!=='convert'||this.s.stock[bt][0]>320&&this.s.stock[bt][1]>90;
+          const q=worth&&pool.find(b=>!(b.jammedUntil>t)&&this.canAim(e,b,key)&&dist(e,b)<=skills[key].range+35);
           if(q)this.orderSkill(e,key,q);
           else if(e.kind==='spy'&&e.race===1&&!e.cast&&e.energy>=55&&this.hasSkill(bt,'illusion',1)&&threats.some(u=>dist(u,e)<240)){
             const model=own.find(u=>(u.kind==='cruiser'||u.kind==='tank')&&dist(u,e)<190);
             if(model)this.orderSkill(e,'illusion',model);
           }
         }
-      }
-      if((e.kind==='nova'&&!e.cooldown)||(e.kind==='hq'&&e.capturedNova)){
-        const buildings=seen.filter(b=>isBuilding(b)&&!this.allied(b.team,bt)&&!this.all.some(u=>!isBuilding(u)&&this.allied(u.team,bt)&&dist(u,b)<=NOVA_RADIUS));
-        const q=buildings.find(b=>b.kind==='hq')||buildings.find(b=>b.kind==='nova')||buildings[0];
-        if(q)this.launch(e,q);
       }
       if(l>=2&&isArmy(e)&&!e.cloaked&&e.order!=='move'&&units[e.kind].damage&&!e.dismantle){
         const q=threats.find(b=>!this.allied(b.team,bt)&&!(b.infection&&this.allied(b.infection.team,bt))&&dist(e,b)<=stats(e.kind,e.race).range+units[b.kind].r);
@@ -3349,13 +3863,21 @@ class Match {
     const seen=this.all.filter(u=>!this.allied(u.team,bt)&&u.hp>0&&this.visible(u,bt));
     this.botUpdateIntel(bt,brain,own,seen,knownHQs);
     const target=this.pickBotTarget(bt,l,home,army,knownHQs,brain);
-    if(l)this.botTactics(bt,l,own,army,seen);
+    brain.scouts=brain.scouts||[];
+    if(l){
+      this.botTactics(bt,l,own,army,seen);
+      this.botStrike(bt,l,brain,own,seen,knownHQs);
+    }
     else{
       const workers=own.filter(e=>e.kind==='drone');
       if(workers.some(w=>w.race===0))this.botUnionMaintenance(bt,own,workers,s.stock[bt],null);
     }
     const bases=own.filter(isBuilding);
     const danger=l&&seen.find(u=>!this.allied(u.team,bt)&&!(u.infection&&this.allied(u.infection.team,bt))&&units[u.kind].damage&&bases.some(b=>dist(b,u)<300));
+    let foe=0,mine=0;
+    for(const u of seen)if(bases.some(b=>dist(b,u)<430))foe+=this.botPower(u);
+    for(const u of own)mine+=this.botPower(u);
+    brain.pressure=foe/Math.max(1,mine);
     const aiDue=s.players?brain.ai:s.ai;
     if(t>=aiDue){
       const nextAi=t+[22,5,3,2][l];
@@ -3364,16 +3886,23 @@ class Match {
     }
     // 1) Активная разведка карты (1–2 быстрых разведчика ищут врагов и скрытые 2-е базы в тумане войны).
     const maxScouts=knownHQs.length===0?[1,2,2,2][l]:[0,1,1,2][l];
-    brain.scouts=(brain.scouts||[]).filter(id=>{const u=this.get(id);return u&&u.team===bt&&u.hp>0&&!u.illusion;});
+    brain.scouts=(brain.scouts||[]).filter(id=>{
+      const u=this.get(id);
+      // Разведчик у базы во время атаки становится обычным защитником и не получает двух приказов сразу.
+      return u&&u.team===bt&&u.hp>0&&!u.illusion&&!(danger&&dist(u,home)<620);
+    });
     const scoutGoals=[];
     for(const sid of brain.scouts){
       const sc=this.get(sid);
       const nearThreat=seen.filter(u=>dist(sc,u)<220&&units[u.kind].damage);
       let threatPow=0;for(const u of nearThreat)threatPow+=this.botPower(u);
       // Если разведчик наткнулся на сильного врага — уходит в другой сектор, чтобы выжить и продолжить разведку.
-      if(danger||threatPow>this.botPower(sc)*1.35){
+      if(threatPow>this.botPower(sc)*1.35){
+        // Уже отходим: не меняем решение каждые полсекунды, иначе разведчик топчется на месте.
+        if(sc.order==='move'&&sc.goal&&t<(sc.fleeUntil||0)&&dist(sc,sc.goal)>50){scoutGoals.push(sc.goal);continue;}
+        sc.fleeUntil=t+5;
         if(sc.kind==='spy'&&sc.energy>=35&&!sc.cloaked)this.cloak([sc],true);
-        const nextPt=danger?point(clamp(home.x,45,W-45),clamp(home.y,45,H-45)):this.botPickSearchPoint(bt,home,brain,sc,scoutGoals.concat([point(sc.x,sc.y)]));
+        const nextPt=this.botPickSearchPoint(bt,home,brain,sc,scoutGoals.concat([point(sc.x,sc.y)]));
         this.set(sc,'move',nextPt);
         scoutGoals.push(nextPt);
         continue;
@@ -3405,7 +3934,9 @@ class Match {
       const local=army.filter(e=>dist(e,rally)<500);
       const defenders=local.length<seen.filter(isArmy).length?army:local;
       const p=point((danger.x+rally.x)/2,(danger.y+rally.y)/2);
-      const support=defenders.filter(e=>!e.target&&dist(e,p)>95&&(!e.goal||dist(e.goal,p)>115));
+      // Лекаря за работой и разведчиков в пути не дёргаем.
+      const support=defenders.filter(e=>!e.target&&!e.cast&&!e.repair&&!e.dismantle&&!(e.fieldUntil>t)&&!brain.scouts.includes(e.id)&&
+        dist(e,p)>95&&(!e.goal||dist(e.goal,p)>115));
       if(support.length)this.command(support,'advance',p);
       brain.march=brain.march.filter(id=>!defenders.some(e=>e.id===id));
       brain.recon=(brain.recon||[]).filter(id=>!defenders.some(e=>e.id===id));
@@ -3529,7 +4060,8 @@ class Match {
         else s.raid=t+4;
       }
     }
-    if(l>=2)for(const strike of s.strikes)for(const u of own){
+    // Уклоняемся только от чужих ударов: своя «Нова» союзников не задевает.
+    if(l>=2)for(const strike of s.strikes)if(!this.allied(strike.team,bt))for(const u of own){
       if(isBuilding(u)||u.parent||dist(u,strike)>NOVA_RADIUS+6)continue;
       const angle=Math.atan2((u.y-strike.y)/YS,u.x-strike.x);
       if(u.order!=='move'||!u.goal||dist(strike,u.goal)<NOVA_RADIUS){
@@ -3556,8 +4088,10 @@ class Match {
     if(this.s.result)return;
     this.alarm=Math.max(0,this.alarm-dt);
     this.s.time+=dt;
+    this.buildGrid();
+    this.tidyStations();
     this.installGuards(dt);
-    this.discoverBases();
+    if(Math.floor(this.s.time*5)!==Math.floor((this.s.time-dt)*5))this.discoverBases();
     this.resolveStrikes();
     if(this.s.result){this.removeDead();return;}
     if((!this.s.players||this.s.bots)&&!this.s.creative?.pauseAI)this.think();
@@ -3606,7 +4140,13 @@ class Match {
         this.work(e,dt);
         if(e.study&&e.study.key!=='guard'&&(e.study.remaining-=dt)<=1e-7){
           const key=e.study.key, tech=this.s.tech[e.team];
-          if(key.startsWith('sk_')){
+          if(key==='cooling'){
+            delete e.study;e.cooling=true;
+            this.notify(COOLING.name+' установлено · этот штаб остывает втрое быстрее','ready',e.team);
+          }else if(key==='nova'){
+            tech.nova=Math.min(NOVA_TIERS.length,(tech.nova||0)+1);delete e.study;
+            this.notify(NOVA_TIERS[tech.nova-1].name+' изучена · можно держать орудий: '+tech.nova,'ready',e.team);
+          }else if(key.startsWith('sk_')){
             const sName=e.study.name||key.slice(3);
             tech[key]=1;delete e.study;
             this.notify('Умение открыто · '+sName,'ready',e.team);
@@ -3616,13 +4156,14 @@ class Match {
           }
         }
       }else{
-        if(!a.air&&lakeAt(e.x,e.y,30,'lava')){
+        if(!a.air&&!e.inside&&lakeAt(e.x,e.y,30,'lava')){
           this.hit(e,6*dt*this.reduction(e));
           if(e.hp<=0){this.destroy(e,e);continue;}
         }
         this.maintain(e,dt);if(e.hp<=0)continue;
         this.sustain(e,dt);
         if(e.fearUntil&&this.flee(e,dt))continue;
+        this.stepAside(e,dt);
         if(e.kind==='cruiser')this.hangar(e,dt);
       }
       if(e.parent)this.escort(e,dt);
