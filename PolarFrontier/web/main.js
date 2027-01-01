@@ -124,7 +124,7 @@ function send(group,order,p,id=0){
 function openModal(which){
   if(lan.playing&&which==='pause'){lan.screen('netMenu');return;}
   const previous=modal;modal=which;
-  if(which==='help')helpPage=0;
+  if(which==='help'){helpPage=0;helpBack=previous==='title'?'title':'pause';}
   if(which==='level'){
     setup={race:game.s.races[0],opponent:game.s.races[1],level:game.s.level,area:game.s.area,
       ore:(game.s.oreCaps||DEFAULT_ORE).slice(),startRes:(game.s.startRes||DEFAULT_START).slice(),
@@ -160,12 +160,13 @@ function restore(){
       if(typeof data.sfxVol==='number')audio.sfxVol=Math.max(0,Math.min(1,data.sfxVol));
       audio.applyVolumes();
       if(game.s.result)modal=game.s.result;
-      else if(game.s.engaged)modal='pause';
+      else modal='title';
       return;
     }
   }catch(e){/* Recovery starts a fresh local match. */}
   const initOreSeed=(((Date.now()^Math.floor(Math.random()*0x7fffffff)^0x5A5A5A5A)>>>0)||1);
   game=new Match(1,null,0,[0,1],1,false,null,DEFAULT_ORE,null,null,null,0,initOreSeed);cameraStart();
+  modal='title';
 }
 function resetTouches(){
   drag=null;pointers.clear();pinch=null;marquee=null;pressed='';
@@ -180,8 +181,8 @@ window.gameBack=function(){
     closeModal();return true;
   }
   if(modal==='level')modal=setup.back;
-  else if(modal==='help')openModal('pause');
-  else if(modal==='pause'||game.s.result){save();return false;}
+  else if(modal==='help')openModal(helpBack||'pause');
+  else if(modal==='title'||modal==='pause'||game.s.result){save();return false;}
   else if(mode)clearMode();
   else openModal('pause');
   return true;
@@ -720,7 +721,7 @@ function nextFrame(now){
       const a=drag.start; marquee={x:a.x,y:a.y,x2:a.x+1,y2:a.y+1};
     }
   }
-  if(!modal||lastView!==modal+pressed+helpPage||lan.playing&&!game.s.result)draw();
+  if(!modal||modal==='title'||lastView!==modal+pressed+helpPage||lan.playing&&!game.s.result)draw();
   lastView=modal+pressed+helpPage;
   requestAnimationFrame(nextFrame);
 }

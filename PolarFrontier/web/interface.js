@@ -1,11 +1,11 @@
 'use strict';
 let setup={};
-let hits=[],pressed='',plan='',mapBox, helpPage=0, repairPage=0, assaultPage=0, panelTx=null, quickSpec=null, lastSpecTap=null;
-const APP_VERSION='3.19';
+let hits=[],pressed='',plan='',mapBox, helpPage=0, helpBack='pause', repairPage=0, assaultPage=0, panelTx=null, quickSpec=null, lastSpecTap=null;
+const APP_VERSION='3.20';
 const CHANGELOG=[
+  '• Стилизованное главное меню при входе в игру с живым фоном',
   '• Устранён лаг и высокий пинг у клиентов по Wi-Fi и сети (16 Гц)',
   '• Мгновенный SSE-поток на ПК, Low-Latency Wi-Fi Lock на Android',
-  '• Сжатие пакетов на 65% + плавное сглаживание движения (60 FPS)',
   '• Боты не видят базы сквозь туман — ищут игроков и 2-е базы',
   '• Стелющийся серый полный туман войны + хоткеи Ctrl+1..4 и Z..N',
   '• Охрана позиции, возврат после боя, Друид умеет охранять'
@@ -896,7 +896,121 @@ function bottomBar(){
     glyph('close',x+w-22,yy+18,RED,.78);
   }
 }
+function titleMenu(){
+  hits=[];zone('shade',0,0,sw,sh,null);
+  // Атмосферная полярная виньетка + полярное сияние поверх живого поля боя.
+  const bg=c.createLinearGradient(0,0,0,sh);
+  bg.addColorStop(0,'rgba(4,12,24,.84)');
+  bg.addColorStop(.5,'rgba(7,20,36,.72)');
+  bg.addColorStop(1,'rgba(3,10,20,.90)');
+  fill(0,0,sw,sh,bg);
+  // Мягкие лучи северного сияния.
+  c.save();
+  for(let i=0;i<3;i++){
+    const ax=sw*(.18+i*.32)+Math.sin(elapsed*(.35+i*.11)+i*2)*48;
+    const ay=sh*.14+Math.cos(elapsed*.28+i)*18;
+    const g=c.createRadialGradient(ax,ay,10,ax,ay,sh*.52);
+    g.addColorStop(0,i===1?'rgba(88,238,255,.11)':i===0?'rgba(112,247,164,.08)':'rgba(180,120,255,.07)');
+    g.addColorStop(1,'rgba(0,0,0,0)');
+    c.fillStyle=g;c.fillRect(0,0,sw,sh);
+  }
+  // Тонкая тактическая сетка по краям экрана.
+  c.strokeStyle='rgba(88,238,255,.05)';c.lineWidth=1;
+  for(let gx=0;gx<sw;gx+=64){c.beginPath();c.moveTo(gx,0);c.lineTo(gx,sh);c.stroke();}
+  for(let gy=0;gy<sh;gy+=64){c.beginPath();c.moveTo(0,gy);c.lineTo(sw,gy);c.stroke();}
+  // Падающие снежинки поверх фона главного меню.
+  for(let i=1;i<=52;i++){
+    const n=i%3+1;
+    const sx=((i*431.7+elapsed*(12+n*7))%sw+sw)%sw;
+    const sy=((i*263.3+elapsed*(8+n*5))%sh+sh)%sh;
+    line(sx,sy,sx+n*.7,sy+n*.45,'rgba(220,248,255,'+(.14+n*.07)+')',n*.4);
+  }
+  c.restore();
+
+  withPanelScale(820,516,()=>{
+    const cx=sw/2, cy=sh/2;
+    const leftX=cx-396, topY=cy-246;
+    const mainW=526, mainH=492;
+
+    // Главная левая панель меню.
+    plate(leftX-4,topY-4,mainW+8,mainH+8,'#040c18','#2a455e',20,3);
+    plate(leftX,topY,mainW,mainH,grad(topY,mainH,'#162c44f2','#091728f5'),'#5e87a6',18,1.5);
+    line(leftX+36,topY,leftX+mainW-36,topY,CYAN,3);
+    line(leftX+80,topY+mainH,leftX+mainW-80,topY+mainH,'#355c78',2);
+
+    // Шапка: пульсирующая эмблема + название + подзаголовок.
+    const pulse=.5+.5*Math.sin(elapsed*2.4);
+    glow(leftX+mainW/2,topY+50,62+pulse*12,CYAN,.15+.07*pulse);
+    emblem(leftX+mainW/2,topY+44,1.22);
+    label('ПОЛЯРНЫЙ РУБЕЖ',leftX+mainW/2,topY+95,33,WHITE,'center','Russo',mainW-28);
+    label('ТАКТИЧЕСКАЯ СТРАТЕГИЯ В РЕАЛЬНОМ ВРЕМЕНИ',leftX+mainW/2,topY+120,12.5,CYAN,'center','Russo',mainW-32);
+
+    // Витрина трёх рас (живые спрайты с лёгким парением).
+    const showcaseY=topY+162;
+    const hover=Math.sin(elapsed*2.6)*2.5;
+    for(let i=0;i<3;i++){
+      const rx=leftX+96+i*167;
+      const r=RACES[i];
+      glow(rx,showcaseY,30,r.color,.14+.05*Math.sin(elapsed*2+i*2));
+      imageUnit(i===1?'cruiser':i===2?'cruiser':'cruiser',i,i===0?7:i===1?6:5,rx,showcaseY-4+hover*(i===1?-1:1),.56,i);
+      label(r.name,rx,showcaseY+26,12.5,r.color,'center','Russo',120);
+    }
+    line(leftX+24,topY+199,leftX+mainW-24,topY+199,'#2e4e68',1);
+
+    // Основные кнопки навигации.
+    const bx=leftX+34, bw=mainW-68;
+    const canResume=Boolean(game&&game.s&&game.s.engaged&&!game.s.result&&!lan.playing);
+    let by=topY+214;
+
+    if(canResume){
+      const isCr=game.isCreativeOwner(me);
+      const sub=mapTitle(game.s.area)+' · '+game.race(0).name+' · '+(isCr?'Творческий':LEVELS[game.s.level])+' · '+timer(game.s.time);
+      btn('titleResume',bx,by,bw,54,closeModal,LIME);
+      label('ПРОДОЛЖИТЬ БОЙ',bx+bw/2,by+20,19.5,LIME,'center','Russo',bw-20);
+      label(sub,bx+bw/2,by+40,12.5,WHITE,'center','Exo',bw-20);
+      by+=64;
+    }else{
+      btn('titleQuick',bx,by,bw,54,()=>{closeModal();audio.start();},LIME);
+      label('БЫСТРЫЙ БОЙ',bx+bw/2,by+20,20,LIME,'center','Russo',bw-20);
+      label('Сразу в сражение · '+game.race(0).name+' · '+mapTitle(game.s.area),bx+bw/2,by+40,12.5,WHITE,'center','Exo',bw-20);
+      by+=64;
+    }
+
+    const halfW=(bw-10)/2;
+    btn('titleNew',bx,by,bridge?halfW:bw,48,()=>openModal('level'),CYAN);
+    label('НОВАЯ ИГРА',bx+(bridge?halfW:bw)/2,by+24,17.5,CYAN,'center','Russo',(bridge?halfW:bw)-14);
+    if(bridge){
+      btn('titleLan',bx+halfW+10,by,halfW,48,()=>lan.enter(),CYAN);
+      label('ИГРА ПО СЕТИ',bx+halfW+10+halfW/2,by+24,17.5,WHITE,'center','Russo',halfW-14);
+    }
+    by+=58;
+
+    btn('titleCreative',bx,by,halfW,44,()=>{
+      newGame(game.s.level,game.s.races,game.s.area,true,game.s.oreCaps||DEFAULT_ORE,game.s.startRes||DEFAULT_START,game.spawnOf(0),Boolean(game.s.spawnSeed));
+    },GOLD);
+    label('ТВОРЧЕСКИЙ',bx+halfW/2,by+22,16,GOLD,'center','Russo',halfW-14);
+
+    btn('titleHelp',bx+halfW+10,by,halfW,44,()=>openModal('help'));
+    label('КАК ИГРАТЬ',bx+halfW+10+halfW/2,by+22,16,WHITE,'center','Russo',halfW-14);
+    by+=56;
+
+    // Нижняя строка быстрых настроек.
+    const triW=(bw-16)/3;
+    btn('titleSound',bx,by,triW,36,()=>{audio.toggle();audio.play('ok');save();},audio.on?CYAN:'',true);
+    label(audio.on?'Звук: ВКЛ':'Звук: ВЫКЛ',bx+triW/2,by+18,13,audio.on?CYAN:DIM,'center','Russo',triW-10);
+
+    btn('titleShaders',bx+triW+8,by,triW,36,()=>{shaders.toggle();lastView='';},shaders.level>=2?CYAN:'',true);
+    label(shaders.label(),bx+triW+8+triW/2,by+18,12.5,WHITE,'center','Russo',triW-10);
+
+    btn('titleCtrl',bx+(triW+8)*2,by,triW,36,()=>toggleCtrlStyle(),isVova()?GOLD:'',true);
+    label(isVova()?'Вовандепола':'Даняндепола',bx+(triW+8)*2+triW/2,by+18,12.5,isVova()?GOLD:WHITE,'center','Russo',triW-10);
+
+    // Правая карточка версии и списка изменений.
+    drawVersionCard(leftX+mainW+18,topY,mainH);
+  });
+}
 function modalView(){
+  if(modal==='title'){titleMenu();return;}
   if(modal==='level'){withPanelScale(734,554,raceMenu);return;}
   if(modal==='creative'){withPanelScale(742,516,creativeMenu);return;}
   if(['lan','join','lobby','connecting','netMenu','leave'].includes(modal)){
@@ -1030,7 +1144,7 @@ function modalView(){
       label(a,l+25,yy,16,CYAN);label(b,l+145,yy,16.5,WHITE,'left','Exo',w-166);
     });
     label((helpPage+1)+' / '+pages.length,x,t+345,15,DIM,'center','Russo');
-    action('prev','Назад',t+390,()=>{if(helpPage)helpPage--;else openModal('pause');},false,l+26,w/2-33);
+    action('prev','Назад',t+390,()=>{if(helpPage)helpPage--;else openModal(helpBack||'pause');},false,l+26,w/2-33);
     action('next',helpPage===pages.length-1?'В бой':'Далее',t+390,()=>{if(helpPage<pages.length-1)helpPage++;else closeModal();},true,x+7,w/2-33);
   }else if(modal==='pause'){
     const isCr=game.isCreativeOwner(me);
@@ -1049,7 +1163,8 @@ function modalView(){
     drawVolSlider('edgeSens',x-167,t+437,334,29,'Край экрана',(ctrlPrefs.edgeSens-.2)/1.8,isVova()?CYAN:DIM,v=>setEdgeSens(v));
     btn('creativePause',x-167,t+472,334,40,()=>openCreative(),GOLD);
     label(isCr?'Творческий пульт':'Включить творческий режим',x,t+492,17,GOLD,'center','Exo',316);
-    action('new','Новая игра',t+542,()=>openModal('level'));
+    action('new','Новая игра',t+542,()=>openModal('level'),false,x-167,162,44);
+    action('toTitle','Главное меню',t+542,()=>openModal('title'),false,x+5,162,44);
   }else{
     let winLine=modal==='win'?'Штаб противника уничтожен':'Ваш штаб уничтожен';
     if(lan.playing&&game.s.winner>=0){
