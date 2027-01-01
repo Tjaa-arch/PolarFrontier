@@ -1,8 +1,11 @@
 'use strict';
 let setup={};
 let hits=[],pressed='',plan='',mapBox, helpPage=0, helpBack='pause', repairPage=0, assaultPage=0, panelTx=null, quickSpec=null, lastSpecTap=null;
-const APP_VERSION='3.27';
+const APP_VERSION='3.28';
 const VERSION_LOG=[
+  {v:'3.28',d:'01.01.2027',items:[
+    'Увеличена иконка газа для визуального равенства с иконкой кристаллов'
+  ]},
   {v:'3.27',d:'01.01.2027',items:[
     'Иконка ресурса газа заменена на пользовательский спрайт gas_icon.png'
   ]},
@@ -306,7 +309,7 @@ function gem(t,x,y,s=1){
   }else if(t===1){
     const img=art.gas_icon;
     if(img&&img.complete&&img.naturalWidth){
-      const ih=25,iw=ih*(img.naturalWidth/img.naturalHeight);
+      const ih=31,iw=ih*(img.naturalWidth/img.naturalHeight);
       c.drawImage(img,-iw/2,-ih/2,iw,ih);
     }else{
       // Запасная векторная иконка до загрузки спрайта
