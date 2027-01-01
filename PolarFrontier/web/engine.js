@@ -2692,10 +2692,10 @@ class Match {
       if(this.s.players&&this.s.bots?.[enemy.team]!==undefined){
         const map=this.s.botsBrain||(this.s.botsBrain={});
         const br=map[enemy.team]||(map[enemy.team]={cycle:0,march:[],tacticsAt:0,ai:3,raid:35,wave:0});
-        br.lastHitBy={team:e.team,at:this.s.time};
+        br.lastHitBy={team:e.team,at:this.s.time,x:e.x,y:e.y};
       }else if(!this.s.players&&enemy.team===1){
         const br=this.s.bot||(this.s.bot={cycle:0,march:[]});
-        br.lastHitBy={team:e.team,at:this.s.time};
+        br.lastHitBy={team:e.team,at:this.s.time,x:e.x,y:e.y};
       }
     }
     if(this.s.players&&isBuilding(enemy)&&this.s.time>this.s.alarms[enemy.team]){
@@ -2860,8 +2860,8 @@ class Match {
   botExpand(bt,brain,workers,base){
     const t=this.s.time;
     if(!brain.site){
-      const enemyHQs=this.buildings.filter(b=>!this.allied(b.team,bt)&&b.kind==='hq'&&!b.illusion&&b.hp>0);
-      const node=ore.filter(o=>!o.type&&dist(o,base)>310&&enemyHQs.every(eh=>dist(o,base)<dist(o,eh))&&
+      const knownHQs=this.buildings.filter(b=>!this.allied(b.team,bt)&&b.kind==='hq'&&!b.illusion&&b.hp>0&&this.baseKnown(b,bt));
+      const node=ore.filter(o=>!o.type&&dist(o,base)>310&&knownHQs.every(eh=>dist(o,base)<dist(o,eh))&&
         !this.nav.mask[gridIndex(o)]&&!lakeAt(o.x,o.y,35,'lava')).sort((a,b)=>dist(a,base)-dist(b,base))[0];
       const worker=node&&workers.find(e=>!e.repair&&!e.hypnosis&&ore[e.mine]?.type===0);
       if(!worker)return;
@@ -2883,41 +2883,129 @@ class Match {
       }
     }
   }
-  // Оценивает все вражеские штабы и выбирает, на кого боту сейчас выгоднее направить удар.
-  pickBotTarget(bt,l,home,army,enemyHQs,brain){
-    if(enemyHQs.length<=1)return enemyHQs[0]||null;
+  // Оценка боевой силы юнита/турели с учётом текущего здоровья и щита.
+  botPower(u){
+    if(!u||u.hp<=0||u.illusion||u.build)return 0;
+    const base={cruiser:6.2,healer:2.2,tank:2.5,wing:1.8,spy:1.0,scout:1.1,tower:2.4,escort:.45}[u.kind]||0;
+    if(!base)return 0;
+    const maxS=this.armor(u), hpFrac=(u.hp+(u.shield||0))/Math.max(1,this.maxHP(u)+maxS);
+    return base*(.35+.65*clamp(hpFrac,0,1));
+  }
+  botWinChance(group,enemyPower){
+    let ours=0;
+    for(const u of group)ours+=this.botPower(u);
+    if(ours<=0)return 0;
+    return ours/Math.max(1,ours+Math.max(0,enemyPower));
+  }
+  // Список точек разведки карты (углы, кластеры руды и сетка открытых секторов) — без подглядывания за врагами!
+  botSearchPoints(bt,home){
+    const pts=[];
+    const add=(x,y)=>{
+      const p=point(clamp(Math.round(x),95,W-95),clamp(Math.round(y),85,H-85));
+      if(dist(p,home)<270)return;
+      if(blocked(p.x,p.y,26)||lakeAt(p.x,p.y,30))return;
+      if(pts.some(q=>dist(q,p)<250))return;
+      pts.push({x:p.x,y:p.y,key:Math.round(p.x/80)+','+Math.round(p.y/80)});
+    };
+    if(Array.isArray(defaultBasePos))for(const dp of defaultBasePos)add(dp.x,dp.y);
+    for(const o of ore)add(o.x,o.y);
+    const gx=area>=8?7:area>=4?6:5, gy=area>=8?5:area>=4?4:3;
+    for(let iy=0;iy<gy;iy++)for(let ix=0;ix<gx;ix++){
+      add(120+(W-240)*(ix+.5)/gx, 110+(H-220)*(iy+.5)/gy);
+    }
+    return pts;
+  }
+  // Честная разведпамять бота: обновляется ТОЛЬКО из реально видимых (seen) юнитов и зданий!
+  botUpdateIntel(bt,brain,own,seen,knownHQs){
+    const t=this.s.time;
+    const intel=brain.intel||(brain.intel={});
+    const aliveIds=new Set(knownHQs.map(h=>h.id));
+    for(const k of Object.keys(intel))if(!aliveIds.has(Number(k)))delete intel[k];
+    for(const hq of knownHQs){
+      const rec=intel[hq.id]||(intel[hq.id]={team:hq.team,x:hq.x,y:hq.y,hpRatio:1,defPower:0,drones:3,hasNova:false,at:0});
+      rec.x=hq.x;rec.y=hq.y;rec.team=hq.team;
+      if(this.visible(hq,bt)){
+        rec.hpRatio=hq.hp/Math.max(1,this.maxHP(hq));
+        let def=0,dr=0,nova=false;
+        for(const u of seen){
+          if(u.team!==hq.team)continue;
+          if(dist(u,hq)>440)continue;
+          if(u.kind==='drone')dr++;
+          else if(u.kind==='nova'&&!u.build)nova=true;
+          else def+=this.botPower(u);
+        }
+        rec.defPower=def;rec.drones=dr;rec.hasNova=nova;rec.at=t;
+      }else if(t-rec.at>45){
+        // Устаревшие разведданные постепенно сглаживаются (бот не знает точного числа войск в тумане).
+        rec.defPower*=.98;
+      }
+    }
+    // Горячие зацепки: если заметили вражеское здание или отряд далеко от известных штабов — там может быть скрытая база!
+    const hints=brain.hints=(brain.hints||[]).filter(h=>t-h.at<80&&knownHQs.every(hq=>dist(hq,h)>290));
+    for(const u of seen){
+      if(!isBuilding(u)&&u.kind!=='drone')continue;
+      if(knownHQs.some(hq=>dist(hq,u)<310))continue;
+      if(!hints.some(h=>dist(h,u)<200)){
+        hints.push({x:u.x,y:u.y,team:u.team,at:t,bld:isBuilding(u)});
+        if(hints.length>8)hints.shift();
+      }
+    }
+    // Отмечаем реально посещённые сектора карты (свои и союзные юниты).
+    const explored=brain.explored||(brain.explored={});
+    const pts=this.botSearchPoints(bt,this.hq(bt)||point(W/2,H/2));
+    const alliedUnits=this.all.filter(u=>this.allied(u.team,bt)&&u.hp>0&&!u.illusion);
+    for(const p of pts){
+      if(alliedUnits.some(u=>dist(u,p)<Math.max(175,stats(u.kind,u.race).vision*.85))){
+        explored[p.key]=t;
+      }
+    }
+    // Убираем зацепки, которые уже проверили вблизи и не нашли там штаба.
+    brain.hints=hints.filter(h=>!alliedUnits.some(u=>dist(u,h)<145)||(seen.some(s=>isBuilding(s)&&dist(s,h)<160)));
+  }
+  botPickSearchPoint(bt,home,brain,fromPos,avoid=[]){
+    const t=this.s.time;
+    const hints=brain.hints||[];
+    // 1) Приоритет — горячие зацепки (замеченные здания/дроны без известного штаба рядом).
+    const hot=hints.filter(h=>avoid.every(a=>dist(a,h)>180))
+      .sort((a,b)=>(Number(b.bld)-Number(a.bld))||(dist(fromPos,a)-dist(fromPos,b)))[0];
+    if(hot)return point(hot.x,hot.y);
+    const pts=this.botSearchPoints(bt,home);
+    if(!pts.length)return point(W/2,H/2);
+    const explored=brain.explored||{};
+    // 2) Сначала ни разу не проверенные точки, затем самые давно проверявшиеся (чтобы находить новые 2-е базы!).
+    let best=pts[0],bestScore=Infinity;
+    for(const p of pts){
+      const seenAt=explored[p.key]||0;
+      const busy=avoid.some(a=>dist(a,p)<220)?1800:0;
+      // Никогда не посещённые получают огромный приоритет (-10000); среди посещённых выбираем самые «старые».
+      const ageScore=seenAt===0?-10000:-(t-seenAt)*18;
+      const score=ageScore+dist(fromPos,p)*.45+busy;
+      if(score<bestScore){bestScore=score;best=p;}
+    }
+    return point(best.x,best.y);
+  }
+  // Оценивает ТОЛЬКО реально обнаруженные вражеские штабы по честной разведпамяти (brain.intel).
+  pickBotTarget(bt,l,home,army,knownHQs,brain){
+    if(!knownHQs.length)return null;
+    if(knownHQs.length===1)return knownHQs[0];
     const t=this.s.time;
     const keep=brain.focusHQ&&this.get(brain.focusHQ);
-    if(keep&&keep.hp>0&&keep.kind==='hq'&&!this.allied(keep.team,bt)&&t<(brain.retargetAt||0))return keep;
-    const weights={cruiser:4.5,healer:2.5,tank:2.1,wing:1.5,spy:1.3,scout:1,tower:2.2};
-    let best=enemyHQs[0],bestScore=Infinity;
-    for(const hq of enemyHQs){
+    if(keep&&keep.hp>0&&keep.kind==='hq'&&!this.allied(keep.team,bt)&&this.baseKnown(keep,bt)&&t<(brain.retargetAt||0))return keep;
+    const intel=brain.intel||{};
+    let best=knownHQs[0],bestScore=Infinity;
+    for(const hq of knownHQs){
       const et=hq.team;
+      const rec=intel[hq.id]||{hpRatio:1,defPower:0,drones:3,hasNova:false,at:0};
       const d=dist(home,hq);
-      let localDef=0,totalArmy=0,drones=0,hasNova=false,teamBases=0;
-      for(const u of this.all){
-        if(u.hp<=0||u.illusion||u.team!==et)continue;
-        if(u.kind==='drone'){drones++;continue;}
-        if(u.kind==='hq'&&!u.build){teamBases++;continue;}
-        if(u.kind==='nova'&&!u.build){hasNova=true;continue;}
-        const w=weights[u.kind]||0;
-        if(!w)continue;
-        if(!isBuilding(u))totalArmy+=w;
-        if(dist(u,hq)<440)localDef+=w;
-      }
-      const missing=1-hq.hp/Math.max(1,this.maxHP(hq));
-      // Меньше score = выгоднее цель!
-      let score=d*.36 + localDef*(l>=2?44:26) + totalArmy*12;
-      // Добивание пробитого штаба — максимальный приоритет.
+      const teamKnownBases=knownHQs.filter(h=>h.team===et).length;
+      const missing=1-(rec.hpRatio??1);
+      // Меньше score = выгоднее цель! Только по реально разведанным данным!
+      let score=d*.36 + (rec.defPower||0)*(l>=2?42:24);
       score-=missing*460;
-      // Враг с подорванной экономикой (мало дронов) — лёгкая добыча.
-      if(drones<=2)score-=(3-drones)*135;
-      // Опасный лидер (с Новой или второй базой) — приоритетная стратегическая цель на высоких уровнях.
-      if(l>=1&&hasNova)score-=240;
-      if(l>=1&&teamBases>1)score-=(teamBases-1)*115;
-      // Ответ на недавнюю агрессию против базы/дронов этого бота.
+      if(rec.at>0&&rec.drones<=2)score-=(3-rec.drones)*130;
+      if(l>=1&&rec.hasNova)score-=240;
+      if(l>=1&&teamKnownBases>1)score-=(teamKnownBases-1)*115;
       if(brain.lastHitBy&&brain.lastHitBy.team===et&&t-brain.lastHitBy.at<38)score-=170;
-      // Лёгкая инерция текущей цели, чтобы армия не металась каждые пару секунд без веской причины.
       if(keep&&keep.id===hq.id)score-=85;
       if(score<bestScore){bestScore=score;best=hq;}
     }
@@ -3174,14 +3262,14 @@ class Match {
     const own=this.side(bt).filter(e=>e.hp>0&&!e.illusion),army=own.filter(e=>isArmy(e)&&!(e.fearUntil>t));
     const home=this.hq(bt);
     if(!home)return;
-    const enemyHQs=this.buildings.filter(b=>!this.allied(b.team,bt)&&b.kind==='hq'&&!b.illusion&&!b.build&&b.hp>0);
-    if(!enemyHQs.length)return;
+    // Честный туман войны для ботов: бот видит ТОЛЬКО уже обнаруженные им (или союзниками) вражеские базы!
+    // Если враг построил новую 2-ю базу, бот её НЕ знает, пока снова не найдёт разведкой или отрядом!
+    const knownHQs=this.buildings.filter(b=>!this.allied(b.team,bt)&&b.kind==='hq'&&!b.illusion&&!b.build&&b.hp>0&&this.baseKnown(b,bt));
     const seen=this.all.filter(u=>!this.allied(u.team,bt)&&u.hp>0&&this.visible(u,bt));
-    // Умный динамический выбор наиболее выгодного противника вместо тупого удара только по ближайшему.
-    const target=this.pickBotTarget(bt,l,home,army,enemyHQs,brain);
+    this.botUpdateIntel(bt,brain,own,seen,knownHQs);
+    const target=this.pickBotTarget(bt,l,home,army,knownHQs,brain);
     if(l)this.botTactics(bt,l,own,army,seen);
     else{
-      // Даже на «Разведке» (l===0) бот Союза чинит свой повреждённый штаб дронами.
       const workers=own.filter(e=>e.kind==='drone');
       if(workers.some(w=>w.race===0))this.botUnionMaintenance(bt,own,workers,s.stock[bt],null);
     }
@@ -3193,29 +3281,44 @@ class Match {
       if(s.players)brain.ai=nextAi;else s.ai=nextAi;
       this.botEconomy(bt,l,brain,own,army,danger);
     }
-    if(l>=1&&t>=12){
-      const scout=this.get(brain.scout);
-      if(scout&&scout.team===bt){
-        if(danger||seen.some(u=>!this.allied(u.team,bt)&&dist(scout,u)<205)||!scout.goal||t>brain.turn){
-          const {sx:ax,sy:ay}=baseAxes(this.spawnOf(bt));
-          const sx=ax*128, sy=-ay*70;
-          this.set(scout,'move',point(clamp(home.x+sx,35,W-35),clamp(home.y+sy,35,H-35)));
-          delete brain.scout;
-        }
-      }else if(!danger&&t>=(brain.probeAt||0)){
-        const wing=army.find(u=>u.kind==='wing'&&!u.target&&!brain.march.includes(u.id)&&dist(home,u)<320);
-        if(wing){
-          // Разведчик по очереди проверяет разные вражеские направления и бонусы, а не одну точку.
-          const probeIdx=(brain.probeIdx=(brain.probeIdx||0)+1);
-          const probeHQ=enemyHQs[probeIdx%enemyHQs.length]||target;
-          const mid=point(home.x*.55+probeHQ.x*.45,home.y*.55+probeHQ.y*.45);
-          const bonus=s.bonuses.filter(b=>b.readyAt<=t&&dist(home,b)<dist(home,probeHQ)*.58)
-            .sort((a,b)=>dist(mid,a)-dist(mid,b))[0];
-          this.set(wing,'move',bonus||mid);brain.scout=wing.id;
-          brain.turn=t+22;brain.probeAt=t+48;
-        }
+    // 1) Активная разведка карты (1–2 быстрых разведчика ищут врагов и скрытые 2-е базы в тумане войны).
+    const maxScouts=knownHQs.length===0?[1,2,2,2][l]:[0,1,1,2][l];
+    brain.scouts=(brain.scouts||[]).filter(id=>{const u=this.get(id);return u&&u.team===bt&&u.hp>0&&!u.illusion;});
+    const scoutGoals=[];
+    for(const sid of brain.scouts){
+      const sc=this.get(sid);
+      const nearThreat=seen.filter(u=>dist(sc,u)<220&&units[u.kind].damage);
+      let threatPow=0;for(const u of nearThreat)threatPow+=this.botPower(u);
+      // Если разведчик наткнулся на сильного врага — уходит в другой сектор, чтобы выжить и продолжить разведку.
+      if(danger||threatPow>this.botPower(sc)*1.35){
+        if(sc.kind==='spy'&&sc.energy>=35&&!sc.cloaked)this.cloak([sc],true);
+        const nextPt=danger?point(clamp(home.x,45,W-45),clamp(home.y,45,H-45)):this.botPickSearchPoint(bt,home,brain,sc,scoutGoals.concat([point(sc.x,sc.y)]));
+        this.set(sc,'move',nextPt);
+        scoutGoals.push(nextPt);
+        continue;
+      }
+      if(!sc.goal||dist(sc,sc.goal)<55){
+        const nextPt=this.botPickSearchPoint(bt,home,brain,sc,scoutGoals);
+        if(sc.kind==='spy'&&sc.energy>=45&&!sc.cloaked)this.cloak([sc],true);
+        this.set(sc,'move',nextPt);
+        scoutGoals.push(nextPt);
+      }else{
+        scoutGoals.push(sc.goal);
       }
     }
+    const scoutStart=[18,9,7,5][l];
+    if(!danger&&t>=scoutStart&&brain.scouts.length<maxScouts&&t>=(brain.probeAt||0)){
+      const pickScout=army.find(u=>(u.kind==='wing'||u.kind==='scout'||u.kind==='spy')&&!u.target&&
+        !brain.scouts.includes(u.id)&&!brain.march.includes(u.id)&&!(brain.recon||[]).includes(u.id));
+      if(pickScout){
+        const dest=this.botPickSearchPoint(bt,home,brain,pickScout,scoutGoals);
+        if(pickScout.kind==='spy'&&pickScout.energy>=45)this.cloak([pickScout],true);
+        this.set(pickScout,'move',dest);
+        brain.scouts.push(pickScout.id);
+        brain.probeAt=t+(knownHQs.length===0?6:[35,28,20,14][l]);
+      }
+    }
+    const scoutSet=new Set(brain.scouts);
     if(danger){
       const rally=this.hq(bt,danger);
       const local=army.filter(e=>dist(e,rally)<500);
@@ -3224,48 +3327,123 @@ class Match {
       const support=defenders.filter(e=>!e.target&&dist(e,p)>95&&(!e.goal||dist(e.goal,p)>115));
       if(support.length)this.command(support,'advance',p);
       brain.march=brain.march.filter(id=>!defenders.some(e=>e.id===id));
+      brain.recon=(brain.recon||[]).filter(id=>!defenders.some(e=>e.id===id));
       brain.safeAt=t+6;
     }else if(t>=(brain.safeAt||0)){
+      const minWin=[.38,.44,.48,.50][l];
+      const limit=[6,12,19,24][l];
+      // 2) Сопровождение ударных групп (brain.march) и поисковых армий (brain.recon) с оценкой шанса победы!
+      const reconGroup=army.filter(e=>(brain.recon||[]).includes(e.id));
+      brain.recon=reconGroup.map(e=>e.id);
+      if(reconGroup.length){
+        let rx=0,ry=0;for(const u of reconGroup){rx+=u.x;ry+=u.y;}rx/=reconGroup.length;ry/=reconGroup.length;
+        const centerR=point(rx,ry);
+        // Проверяем, нашла ли поисковая армия вражескую базу поблизости!
+        const spottedHQ=knownHQs.find(hq=>dist(hq,centerR)<480)||target;
+        if(spottedHQ&&dist(spottedHQ,centerR)<520){
+          let visEnemyPow=0;
+          for(const u of seen)if(dist(u,spottedHQ)<460||dist(u,centerR)<360)visEnemyPow+=this.botPower(u);
+          const knownDef=Math.max(visEnemyPow,brain.intel?.[spottedHQ.id]?.defPower||0);
+          const winCh=this.botWinChance(reconGroup,knownDef);
+          if(winCh>=minWin||army.length>=limit-2){
+            // Шансы на победу хорошие — поисковая армия сразу переходит в штурм найденной базы!
+            for(const u of reconGroup)u.raidHQ=spottedHQ.id;
+            this.command(reconGroup,'advance',spottedHQ);
+            brain.march=brain.march.concat(reconGroup.map(e=>e.id));
+            brain.recon=[];
+            this.notify('Замечен вражеский отряд','alarm',spottedHQ.team);
+          }else{
+            // Вражеская оборона слишком сильна — отступаем на базу за подкреплением!
+            this.command(reconGroup,'move',home);
+            brain.recon=[];
+          }
+        }else{
+          // Если все базы ещё не найдены — поисковая армия переходит от сектора к сектору.
+          const idleRecon=reconGroup.filter(e=>!e.goal&&!e.target);
+          if(idleRecon.length>=Math.ceil(reconGroup.length*.6)){
+            const nextPt=spottedHQ&&this.botWinChance(reconGroup,brain.intel?.[spottedHQ.id]?.defPower||0)>=minWin
+              ?spottedHQ:this.botPickSearchPoint(bt,home,brain,centerR,scoutGoals);
+            this.command(reconGroup,'advance',nextPt);
+          }
+        }
+      }
       const marching=army.filter(e=>brain.march.includes(e.id));
-      for(const e of marching){
-        const goalHQ=(e.raidHQ&&this.get(e.raidHQ))||target;
-        const validGoal=(goalHQ&&goalHQ.hp>0&&!this.allied(goalHQ.team,bt))?goalHQ:target;
-        if(!e.goal&&!e.target&&validGoal&&dist(e,validGoal)>100)this.set(e,'advance',validGoal);
+      brain.march=marching.map(e=>e.id);
+      if(marching.length){
+        let mx=0,my=0;for(const u of marching){mx+=u.x;my+=u.y;}mx/=marching.length;my/=marching.length;
+        const centerM=point(mx,my);
+        const nearEnemies=seen.filter(u=>dist(u,centerM)<360&&units[u.kind].damage);
+        let nearPow=0;for(const u of nearEnemies)nearPow+=this.botPower(u);
+        // Если штурмовой отряд сильно уступает встреченным силам врага — отводит остатки для перегруппировки.
+        if(nearPow>0&&this.botWinChance(marching,nearPow)<minWin*.72&&marching.length<army.length){
+          this.command(marching,'move',home);
+          brain.march=[];
+        }else{
+          for(const e of marching){
+            const goalHQ=(e.raidHQ&&this.get(e.raidHQ))||target;
+            const validGoal=(goalHQ&&goalHQ.hp>0&&!this.allied(goalHQ.team,bt)&&this.baseKnown(goalHQ,bt))?goalHQ:target;
+            if(!e.goal&&!e.target){
+              if(validGoal&&dist(e,validGoal)>100)this.set(e,'advance',validGoal);
+              else if(!validGoal){
+                // Старая база уничтожена, а скрытая 2-я база ещё не найдена — переходим в режим поиска!
+                const nextPt=this.botPickSearchPoint(bt,home,brain,e,scoutGoals);
+                this.set(e,'advance',nextPt);
+              }
+            }
+          }
+        }
       }
       const raidDue=s.players?brain.raid:s.raid;
       const waveNum=s.players?brain.wave:s.wave;
       if(t>=raidDue){
-        const fresh=army.filter(e=>e.id!==brain.scout&&!brain.march.includes(e.id)&&dist(e,this.hq(bt,e))<500);
+        const fresh=army.filter(e=>!scoutSet.has(e.id)&&!brain.march.includes(e.id)&&!(brain.recon||[]).includes(e.id)&&dist(e,this.hq(bt,e))<520);
         const reserve=[1,3,4,5][l],size=Math.min([2,5,7,9][l]+Math.floor(waveNum/2),fresh.length-reserve);
-        if(size>=[1,4,5,6][l]){
-          // Перед отправкой новой ударной волны заново пересчитываем самого выгодного противника.
-          brain.retargetAt=0;
-          const strikeTarget=this.pickBotTarget(bt,l,home,army,enemyHQs,brain)||target;
+        if(size>=[1,3,4,5][l]){
           fresh.sort((a,b)=>Number(b.kind==='cruiser')-Number(a.kind==='cruiser'));
           const group=fresh.slice(0,size);
-          const altHQs=enemyHQs.filter(h=>h.team!==strikeTarget.team);
-          // На Ветеране/Маршале при избытке войск и наличии 2+ врагов выделяем быстрый диверсионный отряд на второго врага (рейд по дронам/базе).
-          if(l>=2&&altHQs.length&&group.length>=7){
-            const raiders=group.filter(u=>u.kind==='wing'||u.kind==='scout').slice(0,2);
-            const mainForce=group.filter(u=>!raiders.includes(u));
-            const secondHQ=altHQs.sort((a,b)=>dist(home,a)-dist(home,b))[0];
-            for(const u of mainForce)u.raidHQ=strikeTarget.id;
-            for(const u of raiders)u.raidHQ=secondHQ.id;
-            if(mainForce.length)this.command(mainForce,'advance',strikeTarget);
-            if(raiders.length){
-              this.command(raiders,'advance',secondHQ);
-              this.notify('Замечен вражеский отряд','alarm',secondHQ.team);
+          if(knownHQs.length>0){
+            brain.retargetAt=0;
+            const strikeTarget=this.pickBotTarget(bt,l,home,army,knownHQs,brain)||target;
+            const estDef=brain.intel?.[strikeTarget.id]?.defPower||0;
+            const winCh=this.botWinChance(group,estDef);
+            // Если шанс победы низкий и ещё есть куда копить армию — копим силы, вместо слива об оборону.
+            if(winCh<minWin-.05&&army.length<limit-2){
+              if(s.players)brain.raid=t+7;else s.raid=t+7;
+            }else{
+              const altHQs=knownHQs.filter(h=>h.team!==strikeTarget.team);
+              if(l>=2&&altHQs.length&&group.length>=7){
+                const raiders=group.filter(u=>u.kind==='wing'||u.kind==='scout').slice(0,2);
+                const mainForce=group.filter(u=>!raiders.includes(u));
+                const secondHQ=altHQs.sort((a,b)=>dist(home,a)-dist(home,b))[0];
+                for(const u of mainForce)u.raidHQ=strikeTarget.id;
+                for(const u of raiders)u.raidHQ=secondHQ.id;
+                if(mainForce.length)this.command(mainForce,'advance',strikeTarget);
+                if(raiders.length){
+                  this.command(raiders,'advance',secondHQ);
+                  this.notify('Замечен вражеский отряд','alarm',secondHQ.team);
+                }
+              }else{
+                for(const u of group)u.raidHQ=strikeTarget.id;
+                this.command(group,'advance',strikeTarget);
+              }
+              for(const e of group)if(e.kind==='spy'&&e.energy>=60)this.cloak([e],true);
+              brain.march=brain.march.concat(group.map(e=>e.id));
+              this.notify('Замечен вражеский отряд','alarm',strikeTarget.team);
+              const nextRaid=t+[64,44,33,25][l];
+              if(s.players){brain.raid=nextRaid;brain.wave++;}
+              else{s.raid=nextRaid;s.wave++;}
             }
           }else{
-            for(const u of group)u.raidHQ=strikeTarget.id;
-            this.command(group,'advance',strikeTarget);
+            // Ни одна база врага ещё не обнаружена (старт игры или осталась скрытая 2-я база):
+            // отправляем боевой поисковый отряд прочёсывать неизведанные сектора карты!
+            const searchPt=this.botPickSearchPoint(bt,home,brain,home,scoutGoals);
+            this.command(group,'advance',searchPt);
+            for(const e of group)if(e.kind==='spy'&&e.energy>=60)this.cloak([e],true);
+            brain.recon=(brain.recon||[]).concat(group.map(e=>e.id));
+            const nextRaid=t+[50,36,28,22][l];
+            if(s.players){brain.raid=nextRaid;brain.wave++;}
+            else{s.raid=nextRaid;s.wave++;}
           }
-          for(const e of group)if(e.kind==='spy'&&e.energy>=60)this.cloak([e],true);
-          brain.march=marching.concat(group).map(e=>e.id);
-          this.notify('Замечен вражеский отряд','alarm',strikeTarget.team);
-          const nextRaid=t+[64,44,33,25][l];
-          if(s.players){brain.raid=nextRaid;brain.wave++;}
-          else{s.raid=nextRaid;s.wave++;}
         }else if(s.players)brain.raid=t+4;
         else s.raid=t+4;
       }
