@@ -794,40 +794,37 @@ function shroudLayer(origin,end){
   ensureMistSprites();
   const vw=Math.max(1,Math.ceil(sw)), vh=Math.max(1,Math.ceil(sh));
   if(shroudScreen.width!==vw||shroudScreen.height!==vh){shroudScreen.width=vw;shroudScreen.height=vh;}
-  // 1) Вырезаем «окно» полного тумана войны в экранных координатах (без размытия 5×).
-  ssc.globalCompositeOperation='source-over';
-  ssc.clearRect(0,0,vw,vh);
-  ssc.imageSmoothingEnabled=true;
-  const sx=origin.x/5, sy=origin.y/5, swr=(end.x-origin.x)/5, shr=(end.y-origin.y)/5;
-  ssc.drawImage(shroud,sx,sy,swr,shr,0,0,vw,vh);
-  // 2) Заливаем ТОЛЬКО отверстие тумана бесконечным движущимся спрайтом полярных облаков в чётком разрешении 1:1.
   const N=mistBase.width;
+  // 1) Сначала полностью заливаем экран двумя движущимися слоями полярного тумана (source-over).
+  ssc.globalCompositeOperation='source-over';
   const ox1=((elapsed*22-origin.x*z*.82)%N+N)%N;
   const oy1=((elapsed*7.5-origin.y*z*.82)%N+N)%N;
-  ssc.globalCompositeOperation='source-in';
   for(let y=-N+oy1;y<vh;y+=N)for(let x=-N+ox1;x<vw;x+=N)ssc.drawImage(mistBase,x,y);
-  // 3) Второй слой светлых движущихся очертаний тумана с параллаксом и другим направлением ветра.
   const ox2=((-elapsed*15-origin.x*z*1.04)%N+N)%N;
   const oy2=((elapsed*12.5-origin.y*z*1.04)%N+N)%N;
-  ssc.globalCompositeOperation='source-atop';
   for(let y=-N+oy2;y<vh;y+=N)for(let x=-N+ox2;x<vw;x+=N)ssc.drawImage(mistWisps,x,y);
+  // 2) Одним проходом вырезаем по маске shroud (destination-in), чтобы туман был виден ТОЛЬКО в неразведанной зоне.
+  ssc.globalCompositeOperation='destination-in';
+  ssc.imageSmoothingEnabled=true;
+  ssc.drawImage(shroud,-origin.x*z,-origin.y*z,W*z,H*z);
   ssc.globalCompositeOperation='source-over';
-  c.drawImage(shroudScreen,0,0,sw,sh);
+  c.drawImage(shroudScreen,0,0,vw,vh);
 }
 function drawMiniShroud(x,y,w,h){
   if(shroudMatch!==game)return;
   ensureMistSprites();
   const mw=Math.max(1,Math.round(w)), mh=Math.max(1,Math.round(h));
   if(shroudMini.width!==mw||shroudMini.height!==mh){shroudMini.width=mw;shroudMini.height=mh;}
+  // 1) Заливаем миникартный слой плывущим туманом (source-over).
   smc.globalCompositeOperation='source-over';
-  smc.clearRect(0,0,mw,mh);
-  smc.drawImage(shroud,0,0,mw,mh);
-  smc.globalCompositeOperation='source-in';
   const sc2=.45, tileW=mistBase.width*sc2;
   const ox=((elapsed*7)%tileW+tileW)%tileW, oy=((elapsed*2.5)%tileW+tileW)%tileW;
   for(let yy=-tileW+oy;yy<mh;yy+=tileW)for(let xx=-tileW+ox;xx<mw;xx+=tileW){
     smc.drawImage(mistBase,xx,yy,tileW,tileW);
   }
+  // 2) Одним проходом вырезаем маску неразведанной территории (destination-in).
+  smc.globalCompositeOperation='destination-in';
+  smc.drawImage(shroud,0,0,mw,mh);
   smc.globalCompositeOperation='source-over';
   c.drawImage(shroudMini,x,y,w,h);
 }
