@@ -6,12 +6,12 @@ fog.width=W/5;fog.height=H/5;
 shroud.width=W/5;shroud.height=H/5;
 shroudMini.width=164;shroudMini.height=100;
 const fc=fog.getContext('2d'), sc=shroud.getContext('2d'), ssc=shroudScreen.getContext('2d'), smc=shroudMini.getContext('2d');
-let shroudMatch=null, mistBase=null, mistWisps=null;
+let shroudMatch=null, mistBase=null, mistWisps=null, mistBasePat=null, mistWispsPat=null, miniBasePat=null, miniWispsPat=null;
 const playerNoFog=()=>Boolean(game?.isCreativeOwner?.(me)&&game.s?.creative?.noFog);
 function ensureMistSprites(){
   if(mistBase&&mistWisps)return;
-  const N=384;
-  // Бесшовный периодический фрактальный шум (fBM) для чётких живых очертаний полярных облаков и тумана.
+  const N=256;
+  // Бесшовный периодический гладкий шум (fBM) — мягкая полярная дымка без резких «грозовых» жил и швов.
   const hash=(ix,iy,p,seed)=>{
     const x=((ix%p)+p)%p, y=((iy%p)+p)%p;
     let h=(x*374761393+y*668265263+seed*1442695041)|0;
@@ -26,9 +26,14 @@ function ensureMistSprites(){
     const c0=hash(ix,iy+1,p,seed), d=hash(ix+1,iy+1,p,seed);
     return (a+(b-a)*fx)*(1-fy)+(c0+(d-c0)*fx)*fy;
   };
-  const fbm=(u,v,seed)=>{
-    return vnoise(u,v,4,seed)*.46+vnoise(u,v,8,seed+11)*.28+vnoise(u,v,16,seed+23)*.15+vnoise(u,v,32,seed+37)*.08+vnoise(u,v,64,seed+53)*.03;
+  const smooth=(e0,e1,x)=>{
+    const t=clamp((x-e0)/(e1-e0),0,1);
+    return t*t*(3-2*t);
   };
+  const fbmA=(u,v,seed)=>
+    vnoise(u,v,3,seed)*.42+vnoise(u,v,6,seed+11)*.28+vnoise(u,v,12,seed+23)*.18+vnoise(u,v,24,seed+37)*.09+vnoise(u,v,48,seed+53)*.03;
+  const fbmB=(u,v,seed)=>
+    vnoise(u,v,4,seed)*.44+vnoise(u,v,8,seed+13)*.30+vnoise(u,v,16,seed+29)*.17+vnoise(u,v,32,seed+43)*.09;
   const baseCv=document.createElement('canvas');
   baseCv.width=baseCv.height=N;
   const bc=baseCv.getContext('2d'), bImg=bc.createImageData(N,N), bd=bImg.data;
@@ -39,29 +44,33 @@ function ensureMistSprites(){
     const v=y/N;
     for(let x=0;x<N;x++){
       const u=x/N, idx=(y*N+x)*4;
-      // Доменное искажение даёт выразительные закрученные очертания клубов тумана.
-      const wx=fbm(u+.17,v+.31,7)-.5, wy=fbm(u+.63,v+.11,19)-.5;
-      const n=fbm(u+wx*.16,v+wy*.16,3);
-      const ridge=1-Math.abs(fbm(u+wx*.22,v+wy*.22,41)*2-1);
-      const outline=Math.pow(clamp(ridge,0,1),3.2);
-      const cloud=clamp((n-.24)*1.75,0,1);
-      // Глубокий полярно-синий фон в просветах → серо-сизые клубы → светлые морозные кромки тумана.
-      bd[idx]=Math.round(13+cloud*42+outline*88);
-      bd[idx+1]=Math.round(23+cloud*56+outline*108);
-      bd[idx+2]=Math.round(37+cloud*68+outline*122);
+      // Мягкое доменное смещение (только гладкие функции, без abs-складок).
+      const wx=(fbmA(u+.13,v+.29,7)-.5)*.09;
+      const wy=(fbmA(u+.61,v+.07,19)-.5)*.09;
+      const n1=fbmA(u+wx,v+wy,3);
+      const n2=fbmB(u-wy*.7+.37,v+wx*.7+.19,41);
+      const s=smooth(.20,.85,n1);
+      const d=smooth(.25,.84,n2);
+      // Спокойная тёмно-сизая полярная палитра: мягко стыкуется с краем тумана войны.
+      bd[idx]=Math.round(22+s*26+d*14);
+      bd[idx+1]=Math.round(33+s*31+d*17);
+      bd[idx+2]=Math.round(47+s*35+d*20);
       bd[idx+3]=255;
 
-      // Второй прозрачный слой — чёткие плывущие волокна и очертания верхнего тумана.
-      const w2=fbm(u-wy*.19,v+wx*.19,71);
-      const r2=1-Math.abs(w2*2-1);
-      const strand=Math.pow(clamp((r2-.42)/.58,0,1),2.1);
-      wd[idx]=188; wd[idx+1]=216; wd[idx+2]=238;
-      wd[idx+3]=Math.round(strand*115);
+      // Второй прозрачный слой — лёгкая плывущая дымка.
+      const m=fbmB(u+wy*.8+.23,v-wx*.8+.51,91);
+      const a=Math.pow(smooth(.40,.82,m),1.3)*74;
+      wd[idx]=146; wd[idx+1]=166; wd[idx+2]=188;
+      wd[idx+3]=Math.round(a);
     }
   }
   bc.putImageData(bImg,0,0);
   wc.putImageData(wImg,0,0);
   mistBase=baseCv; mistWisps=wispCv;
+  mistBasePat=ssc.createPattern(mistBase,'repeat');
+  mistWispsPat=ssc.createPattern(mistWisps,'repeat');
+  miniBasePat=smc.createPattern(mistBase,'repeat');
+  miniWispsPat=smc.createPattern(mistWisps,'repeat');
 }
 function resetShroud(){
   shroud.width=W/5;shroud.height=H/5;
@@ -793,20 +802,48 @@ function shroudLayer(origin,end){
   if(shroudMatch!==game||shroud.width!==W/5||shroud.height!==H/5)resetShroud();
   ensureMistSprites();
   const vw=Math.max(1,Math.ceil(sw)), vh=Math.max(1,Math.ceil(sh));
-  if(shroudScreen.width!==vw||shroudScreen.height!==vh){shroudScreen.width=vw;shroudScreen.height=vh;}
+  if(shroudScreen.width!==vw||shroudScreen.height!==vh){
+    shroudScreen.width=vw;shroudScreen.height=vh;
+    mistBasePat=ssc.createPattern(mistBase,'repeat');
+    mistWispsPat=ssc.createPattern(mistWisps,'repeat');
+  }
   const N=mistBase.width;
-  // 1) Сначала полностью заливаем экран двумя движущимися слоями полярного тумана (source-over).
+  const spanW=end.x-origin.x, spanH=end.y-origin.y;
+  // Рисуем туман в мировых координатах через бесшовный CanvasPattern — без полос на стыках и без скачков при зуме!
+  ssc.setTransform(1,0,0,1,0,0);
   ssc.globalCompositeOperation='source-over';
-  const ox1=((elapsed*22-origin.x*z*.82)%N+N)%N;
-  const oy1=((elapsed*7.5-origin.y*z*.82)%N+N)%N;
-  for(let y=-N+oy1;y<vh;y+=N)for(let x=-N+ox1;x<vw;x+=N)ssc.drawImage(mistBase,x,y);
-  const ox2=((-elapsed*15-origin.x*z*1.04)%N+N)%N;
-  const oy2=((elapsed*12.5-origin.y*z*1.04)%N+N)%N;
-  for(let y=-N+oy2;y<vh;y+=N)for(let x=-N+ox2;x<vw;x+=N)ssc.drawImage(mistWisps,x,y);
-  // 2) Одним проходом вырезаем по маске shroud (destination-in), чтобы туман был виден ТОЛЬКО в неразведанной зоне.
-  ssc.globalCompositeOperation='destination-in';
+  ssc.clearRect(0,0,vw,vh);
   ssc.imageSmoothingEnabled=true;
-  ssc.drawImage(shroud,-origin.x*z,-origin.y*z,W*z,H*z);
+  ssc.save();
+  ssc.translate(-origin.x*z,-origin.y*z);
+  ssc.scale(z,z);
+
+  // Слой 1: медленный глубинный туман (тайл 512×512 в мировых координатах).
+  const s1=2, p1=N*s1;
+  const d1x=((elapsed*14)%p1+p1)%p1;
+  const d1y=((elapsed*3.5)%p1+p1)%p1;
+  ssc.save();
+  ssc.translate(d1x,d1y);
+  ssc.scale(s1,s1);
+  ssc.fillStyle=mistBasePat;
+  ssc.fillRect((origin.x-d1x)/s1-2,(origin.y-d1y)/s1-2,spanW/s1+4,spanH/s1+4);
+  ssc.restore();
+
+  // Слой 2: мягкая верхняя дымка с некратным масштабом (794×512) и другим направлением ветра.
+  const sx2=3.1, sy2=2.0, px2=N*sx2, py2=N*sy2;
+  const d2x=((-elapsed*9.5)%px2+px2)%px2;
+  const d2y=((elapsed*5.2)%py2+py2)%py2;
+  ssc.save();
+  ssc.translate(d2x,d2y);
+  ssc.scale(sx2,sy2);
+  ssc.fillStyle=mistWispsPat;
+  ssc.fillRect((origin.x-d2x)/sx2-2,(origin.y-d2y)/sy2-2,spanW/sx2+4,spanH/sy2+4);
+  ssc.restore();
+
+  // Одним проходом вырезаем маску неразведанной территории (destination-in).
+  ssc.globalCompositeOperation='destination-in';
+  ssc.drawImage(shroud,0,0,W,H);
+  ssc.restore();
   ssc.globalCompositeOperation='source-over';
   c.drawImage(shroudScreen,0,0,vw,vh);
 }
@@ -814,15 +851,42 @@ function drawMiniShroud(x,y,w,h){
   if(shroudMatch!==game)return;
   ensureMistSprites();
   const mw=Math.max(1,Math.round(w)), mh=Math.max(1,Math.round(h));
-  if(shroudMini.width!==mw||shroudMini.height!==mh){shroudMini.width=mw;shroudMini.height=mh;}
-  // 1) Заливаем миникартный слой плывущим туманом (source-over).
-  smc.globalCompositeOperation='source-over';
-  const sc2=.45, tileW=mistBase.width*sc2;
-  const ox=((elapsed*7)%tileW+tileW)%tileW, oy=((elapsed*2.5)%tileW+tileW)%tileW;
-  for(let yy=-tileW+oy;yy<mh;yy+=tileW)for(let xx=-tileW+ox;xx<mw;xx+=tileW){
-    smc.drawImage(mistBase,xx,yy,tileW,tileW);
+  if(shroudMini.width!==mw||shroudMini.height!==mh){
+    shroudMini.width=mw;shroudMini.height=mh;
+    miniBasePat=smc.createPattern(mistBase,'repeat');
+    miniWispsPat=smc.createPattern(mistWisps,'repeat');
   }
-  // 2) Одним проходом вырезаем маску неразведанной территории (destination-in).
+  const N=mistBase.width;
+  smc.setTransform(1,0,0,1,0,0);
+  smc.globalCompositeOperation='source-over';
+  smc.clearRect(0,0,mw,mh);
+  smc.imageSmoothingEnabled=true;
+
+  // Единый мировой масштаб и скорость дрейфа, как на основной карте (через repeat-pattern без швов).
+  const kx=mw/W, ky=mh/H;
+  const s1=2, p1=N*s1;
+  const d1x=((elapsed*14)%p1+p1)%p1;
+  const d1y=((elapsed*3.5)%p1+p1)%p1;
+  smc.save();
+  smc.scale(kx,ky);
+  smc.save();
+  smc.translate(d1x,d1y);
+  smc.scale(s1,s1);
+  smc.fillStyle=miniBasePat;
+  smc.fillRect(-d1x/s1-2,-d1y/s1-2,W/s1+4,H/s1+4);
+  smc.restore();
+
+  const sx2=3.1, sy2=2.0, px2=N*sx2, py2=N*sy2;
+  const d2x=((-elapsed*9.5)%px2+px2)%px2;
+  const d2y=((elapsed*5.2)%py2+py2)%py2;
+  smc.save();
+  smc.translate(d2x,d2y);
+  smc.scale(sx2,sy2);
+  smc.fillStyle=miniWispsPat;
+  smc.fillRect(-d2x/sx2-2,-d2y/sy2-2,W/sx2+4,H/sy2+4);
+  smc.restore();
+  smc.restore();
+
   smc.globalCompositeOperation='destination-in';
   smc.drawImage(shroud,0,0,mw,mh);
   smc.globalCompositeOperation='source-over';
