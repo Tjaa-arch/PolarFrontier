@@ -1,15 +1,97 @@
 'use strict';
 let setup={};
 let hits=[],pressed='',plan='',mapBox, helpPage=0, helpBack='pause', repairPage=0, assaultPage=0, panelTx=null, quickSpec=null, lastSpecTap=null;
-const APP_VERSION='3.23';
-const CHANGELOG=[
-  '• Мягкий полярный туман войны без грозовых жил и полос на стыках',
-  '• Туман привязан к карте — ноль рывков при зуме и панораме',
-  '• В творческом режиме можно полностью убрать туман для себя',
-  '• Стилизованное главное меню при входе в игру с живым фоном',
-  '• Устранён лаг и высокий пинг у клиентов по Wi-Fi и сети (16 Гц)',
-  '• Боты не видят базы сквозь туман — ищут игроков и 2-е базы'
+const APP_VERSION='3.24';
+const VERSION_LOG=[
+  {v:'3.24',items:[
+    'Лента всех обновлений с прокруткой (колёсико мыши и свайп)',
+    'Разделительная линия под каждой версией для удобства чтения'
+  ]},
+  {v:'3.23',items:[
+    'Мягкий полярный туман войны без грозовых жил и полос на стыках',
+    'Туман привязан к карте — ноль рывков при зуме и панораме'
+  ]},
+  {v:'3.22',items:[
+    'Исправлено отображение полного живого тумана войны через маску'
+  ]},
+  {v:'3.21',items:[
+    'Живой движущийся полярный туман войны на карте и мини-карте',
+    'В творческом режиме можно полностью убрать туман для себя'
+  ]},
+  {v:'3.20',items:[
+    'Стилизованное главное меню при входе в игру с живым фоном',
+    'Витрина трёх рас, быстрый бой и быстрые переключатели настроек'
+  ]},
+  {v:'3.19',items:[
+    'Устранён лаг и высокий пинг у клиентов по Wi-Fi и сети (16 Гц)',
+    'Мгновенный SSE-поток на ПК, Low-Latency Wi-Fi Lock на Android',
+    'Сжатие пакетов на 65% + плавная интерполяция движения'
+  ]},
+  {v:'3.18',items:[
+    'Боты не видят базы сквозь туман — ищут игроков и 2-е базы',
+    'Поисковые отряды ботов оценивают шанс победы (штурм/отход)'
+  ]},
+  {v:'3.17',items:[
+    'Группы отрядов: Ctrl+1..4 закрепить, 1..4 выбрать (2× — камера)',
+    'Хоткеи панели юнита: Z, X, C, V, B, N (работают на RU и EN)'
+  ]},
+  {v:'3.16',items:[
+    'Полный туман войны (как в StarCraft) + общий обзор союзников',
+    'Исправлен баг появления руды под зданиями',
+    'Охрана позиции с возвратом на место; Друид умеет охранять',
+    'Индикатор сигнала и пинга (мс) на верхней панели в сети'
+  ]},
+  {v:'3.15',items:[
+    'Стили управления «Вовандепола» (ПКМ + край) и «Даняндепола»',
+    'Настройка чувствительности прокрутки у края экрана'
+  ]},
+  {v:'3.14',items:[
+    'Анимированные пинги по миникарте (ПКМ) со звуком для союзников',
+    'Отдельный слайдер громкости пингов в меню'
+  ]},
+  {v:'3.13',items:[
+    'Точные хитбоксы выделения юнитов по размеру моделей'
+  ]},
+  {v:'3.12',items:[
+    'Автораспределение дронов на кристаллы и янтарь с квотами'
+  ]},
+  {v:'3.11',items:[
+    'Улучшенное движение юнитов, строй без перекрещивания и разъезд дронов'
+  ]},
+  {v:'3.10',items:[
+    'Исправлено зависание и нехватка памяти (OOM) в долгих сетевых боях'
+  ]},
+  {v:'3.9',items:[
+    'Умный выбор целей у ботов, честная экономика и обязательная лаборатория',
+    'Случайная расстановка жил без демаскировки баз в тумане'
+  ]},
+  {v:'3.8',items:[
+    'Выбор вражеской базы при «Штурме» и базы союзника при «К базе»'
+  ]},
+  {v:'3.7',items:[
+    'Скрытие неразведанных баз врага, случайный спавн и карта «Континент ×12»'
+  ]}
 ];
+let changelogScroll=0, changelogMax=0, changelogRect=null;
+function wrapTextLines(str,maxChars){
+  const words=str.split(' ');
+  const lines=[];
+  let cur='';
+  for(const wd of words){
+    const next=cur?cur+' '+wd:wd;
+    if(next.length>maxChars){if(cur)lines.push(cur);cur='  '+wd;}
+    else cur=next;
+  }
+  if(cur)lines.push(cur);
+  return lines;
+}
+function scrollChangelogAt(p,deltaY){
+  if(!changelogRect||changelogMax<=0)return false;
+  const r=changelogRect;
+  if(p.x<r.x||p.x>r.x+r.w||p.y<r.y||p.y>r.y+r.h)return false;
+  changelogScroll=clamp(changelogScroll+deltaY*.65,0,changelogMax);
+  return true;
+}
 const ACT_KEYS=['Z','X','C','V','B','N'];
 let bottomHotkeys=[];
 function drawVersionCard(l,t,h){
@@ -17,26 +99,81 @@ function drawVersionCard(l,t,h){
   plate(l-3,t-3,w+6,h+6,'#050d1c','#30465c',16,2.2);
   plate(l,t,w,h,grad(t,h,'#182d44','#081526'),'#5d829d',14,1.3);
   line(l+26,t,l+w-26,t,CYAN,2.5);
-  label('ВЕРСИЯ '+APP_VERSION,l+w/2,t+28,20,CYAN,'center','Russo',w-20);
-  label('Что нового:',l+14,t+56,14,GOLD,'left','Russo',w-28);
-  let yy=t+80;
-  for(const item of CHANGELOG){
-    const words=item.split(' ');
-    let cur='';
-    const lines=[];
-    for(const wd of words){
-      const next=cur?cur+' '+wd:wd;
-      if(next.length>29){lines.push(cur);cur='  '+wd;}
-      else cur=next;
+  label('ОБНОВЛЕНИЯ',l+w/2,t+24,16,CYAN,'center','Russo',w-24);
+  const bodyTop=t+40, bodyH=Math.max(40,h-54);
+  // Сначала раскладываем все версии и считаем общую высоту для прокрутки.
+  let totalH=6;
+  const blocks=[];
+  for(let idx=0;idx<VERSION_LOG.length;idx++){
+    const entry=VERSION_LOG[idx];
+    const startY=totalH;
+    totalH+=30; // Заголовок версии + прочерк под ним
+    const wrapped=[];
+    for(const item of entry.items){
+      const lns=wrapTextLines('• '+item,28);
+      for(const ln of lns){wrapped.push(ln);totalH+=15.5;}
+      totalH+=4;
     }
-    if(cur)lines.push(cur);
-    for(const ln of lines){
-      if(yy>t+h-16)break;
-      label(ln,l+12,yy,12.5,WHITE,'left','Exo',w-24);
-      yy+=16;
-    }
-    yy+=6;
+    totalH+=10;
+    blocks.push({entry,isLatest:idx===0,startY,wrapped});
   }
+  changelogMax=Math.max(0,totalH-bodyH);
+  changelogScroll=clamp(changelogScroll,0,changelogMax);
+  // Сохраняем экранный прямоугольник карточки для обработки колёсика мыши.
+  if(panelTx){
+    const {k,cx,cy,ox,oy}=panelTx;
+    changelogRect={x:cx+(l-ox)*k,y:cy+(t-oy)*k,w:w*k,h:h*k};
+  }else{
+    changelogRect={x:l,y:t,w,h};
+  }
+
+  c.save();
+  c.beginPath();
+  c.rect(l+4,bodyTop,w-14,bodyH);
+  c.clip();
+  const baseY=bodyTop-changelogScroll;
+  for(const bl of blocks){
+    let yy=baseY+bl.startY;
+    const titleY=yy+12;
+    const lineY=yy+23;
+    if(yy+bl.wrapped.length*20+48>=bodyTop&&yy<=bodyTop+bodyH+10){
+      const vCol=bl.isLatest?CYAN:GOLD;
+      label('ВЕРСИЯ '+bl.entry.v,l+w/2-2,titleY,bl.isLatest?17.5:15.5,vCol,'center','Russo',w-28);
+      line(l+24,lineY,l+w-28,lineY,bl.isLatest?'#58eeffaa':'#4e6d88aa',1.5);
+    }
+    yy+=35;
+    for(const ln of bl.wrapped){
+      if(yy>=bodyTop-16&&yy<=bodyTop+bodyH+16){
+        label(ln,l+12,yy,12,bl.isLatest?WHITE:'#c4d7e6','left','Exo',w-30);
+      }
+      yy+=15.5;
+    }
+  }
+  c.restore();
+
+  // Мягкий градиент снизу, если есть скрытые ниже прошлые версии.
+  if(changelogScroll<changelogMax-2){
+    const fade=c.createLinearGradient(0,bodyTop+bodyH-26,0,bodyTop+bodyH);
+    fade.addColorStop(0,'rgba(8,21,38,0)');
+    fade.addColorStop(1,'rgba(8,21,38,.92)');
+    c.fillStyle=fade;
+    c.fillRect(l+4,bodyTop+bodyH-26,w-14,26);
+  }
+  // Полоса прокрутки справа.
+  if(changelogMax>0){
+    const trX=l+w-8, trY=bodyTop+2, trH=bodyH-4;
+    plate(trX,trY,4,trH,'#050e1a','#253c52',2,.7);
+    const thumbH=Math.max(24,trH*bodyH/totalH);
+    const thumbY=trY+(trH-thumbH)*(changelogScroll/changelogMax);
+    plate(trX,thumbY,4,thumbH,CYAN,CYAN,2,.5);
+  }
+  // Зона свайпа/перетаскивания для прокрутки (на телефоне и мышью).
+  zone('changelogScroll',l,bodyTop,w,bodyH,null,(_p,_z,dy)=>{
+    if(dy&&changelogMax>0){
+      const k=panelTx?panelTx.k:1;
+      changelogScroll=clamp(changelogScroll-dy/Math.max(.35,k),0,changelogMax);
+    }
+  });
 }
 function drawSignalBadge(x,y,ms){
   const bars=ms<=45?4:ms<=100?3:ms<=180?2:1;

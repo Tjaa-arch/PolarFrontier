@@ -125,6 +125,7 @@ function openModal(which){
   if(lan.playing&&which==='pause'){lan.screen('netMenu');return;}
   const previous=modal;modal=which;
   if(which==='help'){helpPage=0;helpBack=previous==='title'?'title':'pause';}
+  if(which==='title'||which==='pause'||which==='netMenu')changelogScroll=0;
   if(which==='level'){
     setup={race:game.s.races[0],opponent:game.s.races[1],level:game.s.level,area:game.s.area,
       ore:(game.s.oreCaps||DEFAULT_ORE).slice(),startRes:(game.s.startRes||DEFAULT_START).slice(),
@@ -132,7 +133,7 @@ function openModal(which){
   }
   clearMode();banner=null;lastView='';save();
 }
-function closeModal(){modal='';creativePad=null;lastView='';lastTick=performance.now();carry=0;}
+function closeModal(){modal='';creativePad=null;changelogRect=null;lastView='';lastTick=performance.now();carry=0;}
 function newGame(lvl,races=game.s.races,fieldArea=game.s.area,creative=false,oreCaps=game.s.oreCaps||DEFAULT_ORE,startRes=game.s.startRes||DEFAULT_START,spawn0=0,randomBases=false){
   const spawns=spawn0===1?[1,0]:[0,1];
   const spawnSeed=randomBases?(((Date.now()^Math.floor(Math.random()*0x7fffffff))>>>0)||1):0;
@@ -580,7 +581,7 @@ function move(ev){
   }
   if(!drag)return;
   if(drag.button&&drag.button.drag){
-    drag.moved=true;drag.button.drag(p,drag.button);drag.prev=p;draw();return;
+    drag.moved=true;drag.button.drag(p,drag.button,p.y-drag.prev.y);drag.prev=p;draw();return;
   }
   const a=drag.start;
   if(!drag.moved&&Math.hypot(p.x-a.x,p.y-a.y)<(drag.isMouse?9:13))return;
@@ -755,7 +756,10 @@ async function init(){
     window.addEventListener('blur',()=>{mousePos.inside=false;});
     canvas.addEventListener('contextmenu',e=>e.preventDefault());
     canvas.addEventListener('wheel',e=>{
-      e.preventDefault();if(!modal)zoomAt(Math.exp(-clamp(e.deltaY,-260,260)*.0015),loc(e));
+      e.preventDefault();
+      const p=loc(e);
+      if(modal&&scrollChangelogAt(p,e.deltaY)){draw();return;}
+      if(!modal)zoomAt(Math.exp(-clamp(e.deltaY,-260,260)*.0015),p);
     },{passive:false});
     window.addEventListener('keydown',e=>{
       if(e.code==='F11'){
