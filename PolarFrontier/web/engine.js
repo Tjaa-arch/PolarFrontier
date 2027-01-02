@@ -3632,8 +3632,8 @@ class Match {
       if(nearest)this.gather(d,nearest.i);
     }
     // 3) Дозаказ дронов ИДЁТ ПЕРВЫМ, чтобы при потере дронов бот восстанавливал экономику, а не сливал последние кристаллы.
-    // Дрон Союза занят стройкой до конца, поэтому этой расе нужны запасные руки.
-    const desiredDrones=[4,8,11,12][l]+2*(bases.length-1)+2*Math.max(0,readyGas.length-1)+(s.races[bt]===0?[0,1,3,3][l]:0);
+    // Дрон Союза занят стройкой до конца, дрон Хитаров становится зданием: этим расам нужны запасные руки.
+    const desiredDrones=[4,8,11,12][l]+2*(bases.length-1)+2*Math.max(0,readyGas.length-1)+(s.races[bt]===1?0:[0,1,3,3][l]);
     for(const b of bases){
       if(b.queue.length||workers.length+bases.filter(u=>u.queue.length).length>=desiredDrones)continue;
       const gasCnt=workers.filter(u=>ore[u.mine]?.type===1).length;
@@ -3850,7 +3850,9 @@ class Match {
       brain=s.bot||(s.bot={cycle:0,march:[]});
     }else{
       const map=s.botsBrain||(s.botsBrain={});
-      brain=map[bt]||(map[bt]={cycle:0,march:[],tacticsAt:0,ai:3+bt*.35,raid:[68,46,30,26][l]+bt*2.5,wave:0});
+      // Боты начинают не одновременно, но очередь у каждого матча своя: четвёртое место не обязано быть последним.
+      const turn=(bt+(s.spawnSeed||0))%s.players;
+      brain=map[bt]||(map[bt]={cycle:0,march:[],tacticsAt:0,ai:3+turn*.35,raid:[68,46,30,26][l]+turn*2.5,wave:0});
       if(t<brain.tacticsAt)return;
       brain.tacticsAt=t+[1.6,1,.72,.5][l];
     }
